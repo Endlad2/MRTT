@@ -15,21 +15,31 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ConnectionHome(
@@ -46,6 +56,7 @@ internal fun ConnectionHome(
     val traffic by TunnelManager.trafficRates.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val busy = starting || reconnecting
+    var showBinding by remember { mutableStateOf(false) }
     val action = when {
         running || busy -> "Отключить"
         peer.isNullOrBlank() -> "Выбрать профиль"
@@ -92,11 +103,84 @@ internal fun ConnectionHome(
             style = MaterialTheme.typography.titleLarge,
         )
         TextButton(onClick = openProfiles) { Text(peer.orEmpty().ifBlank { "Выбрать профиль" }) }
+        TextButton(onClick = { showBinding = true }, enabled = !running && !busy) {
+            Text("Серверная привязка VK / MAX")
+        }
         if (running) {
             TrafficChart(traffic)
             Text(stats, color = colors.onSurfaceVariant)
         }
     }
+    if (showBinding) BindingDialog { showBinding = false }
+}
+
+@Composable
+private fun BindingDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var provider by remember { mutableStateOf("vk") }
+    var input by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val bindings = remember(context) { TurnBindings(context) }
+    var peers by remember(bindings) { mutableStateOf(bindings.peers()) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Серверная привязка") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(onClick = { provider = "vk" }) {
+                    Text(if (provider == "vk") "✓ Серверная привязка VK" else "Серверная привязка VK")
+                }
+                TextButton(onClick = { provider = "max" }) {
+                    Text(if (provider == "max") "✓ Серверная привязка MAX" else "Серверная привязка MAX")
+                }
+                Text("Импортируйте JSON от владельца сервера. Привязка применяется к адресу и порту из файла.")
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(4096) },
+                    label = { Text("Конфигурация привязки") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    maxLines = 4,
+                )
+                if (message.isNotEmpty()) Text(message)
+                peers.forEach { peer ->
+                    TextButton(onClick = {
+                        scope.launch {
+                            message = withContext(Dispatchers.IO) {
+                                runCatching { bindings.remove(peer) }
+                                    .fold({ "Привязка удалена для $peer" }, { "Не удалось удалить привязку" })
+                            }
+                            peers = bindings.peers()
+                        }
+                    }) { Text("Удалить привязку: $peer") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = input.isNotBlank() && !saving,
+                onClick = {
+                    saving = true
+                    val configText = input
+                    val selectedProvider = provider
+                    scope.launch {
+                        message = withContext(Dispatchers.IO) {
+                            runCatching { bindings.save(configText, selectedProvider) }
+                                .fold({ "${it.label} сохранена для ${it.peer}" }, { "Не удалось импортировать конфигурацию выбранного режима" })
+                        }
+                        peers = bindings.peers()
+                        input = ""
+                        saving = false
+                    }
+                },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Закрыть") } },
+    )
 }
 
 @Composable

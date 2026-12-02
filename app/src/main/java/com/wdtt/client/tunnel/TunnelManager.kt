@@ -73,7 +73,6 @@ object TunnelManager {
     private const val STALE_STATS_MS = 90_000L
     private const val HEALTH_CHECK_GRACE_MS = 120_000L
     private const val MIN_RECONNECT_INTERVAL_MS = 10_000L
-    private var activeHashIndex = 0 // 0: primary, 1: secondary
     private var currentParams: TunnelParams? = null
     // Имя unix-сокета (без "@") для передачи TUN fd в go_client в режиме rawtun.
     // Генерируется заново на каждый запуск в start(), читается в startLogReader().
@@ -341,7 +340,6 @@ object TunnelManager {
             resetTransportTrafficHealth()
             keepWireGuardOnNextConfig = false
             preservedWireGuardConfig = null
-            activeHashIndex = 0
             lastContext = java.lang.ref.WeakReference(appContext)
             forceRegenerateUA = false
             currentCaptchaMode = params.captchaMode
@@ -387,18 +385,13 @@ object TunnelManager {
                         activeProfileId = ""
                     }
                 }
-                val targetHash = if (activeHashIndex == 0) params.vkHashes else params.secondaryVkHash
-                
-                // Robust hash parsing: split by comma, newline, or whitespace
-                val hashList = targetHash
-                    .split(Regex("[,\\s\\n]+"))
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .take(SettingsStore.MAX_VK_HASHES)
-
-                if (hashList.isEmpty()) {
-                    updateLog("hash_error", "Ошибка: Хеш не указан", 99, true)
-                    abortStart(isSwitching, "Хеш не указан")
+                val binding = try {
+                    withContext(Dispatchers.IO) { TurnBindings(appContext).forPeer(params.peer) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    updateLog("binding_error", "Не удалось прочитать привязку TURN. Импортируйте её заново.", 99, true)
+                    abortStart(isSwitching, "Ключ привязки недоступен")
                     return@launch
                 }
                 if (params.connectionPassword.isBlank()) {
@@ -417,17 +410,10 @@ object TunnelManager {
                     return@launch
                 }
 
-                val hashCount = hashList.size.coerceIn(1, SettingsStore.MAX_VK_HASHES)
-                val accountMode = !params.vkAuthMode.equals("anonymous", ignoreCase = true)
-                val maxWorkers = if (accountMode) {
-                    SettingsStore.VK_ACCOUNT_MAX_WORKERS
-                } else {
-                    SettingsStore.maxAnonymousWorkers(hashCount)
-                }
-                val totalWorkers = params.workersPerHash.coerceIn(1, maxWorkers)
-                
-                val hashMode = if (activeHashIndex == 0) "Основной" else "Запасной"
-                updateLog("config_info", "[$hashMode] Хешей=$hashCount, Потоков=$totalWorkers", 1)
+                val totalWorkers = binding?.workers
+                    ?: params.workersPerHash.coerceIn(1, SettingsStore.VK_ACCOUNT_MAX_WORKERS)
+                updateLog("config_info", binding?.let { "${it.label}, потоков=$totalWorkers" }
+                    ?: "Аккаунт VK, потоков=$totalWorkers", 1)
 
 
                 // CRITICAL FIX: Use nativeLibraryDir with extractNativeLibs="true"
@@ -442,13 +428,12 @@ object TunnelManager {
 
                 withContext(Dispatchers.IO) {
                     ensureTransportStopped(params.port)
-                    VkCaptchaProfile.writeForGo(appContext)
+                    if (binding == null) VkCaptchaProfile.writeForGo(appContext)
                 }
 
                 val cmd = mutableListOf(
                     binaryPath,
                     "-peer", params.peer,
-                    "-vk", hashList.joinToString(","),
                     "-n", totalWorkers.toString(),
                     "-listen", "127.0.0.1:${params.port}"
                 )
@@ -465,13 +450,7 @@ object TunnelManager {
                 cmd.add(params.captchaMode)
 
                 cmd.add("-vk-auth")
-                cmd.add(if (params.vkAuthMode.equals("anonymous", ignoreCase = true)) "anonymous" else "account")
-
-                if (params.vkAuthMode.equals("anonymous", ignoreCase = true)) {
-                    cmd.add("-vk-anon-path")
-                    cmd.add(params.vkAnonPath)
-                    updateLog("vk_anon_path", "[КЛИЕНТ] Режим VK: ${params.vkAnonPath}", 1, false)
-                }
+                cmd.add("account")
 
                 cmd.add("-go-dns")
                 cmd.add(params.goDnsArg)
@@ -505,7 +484,7 @@ object TunnelManager {
                 val turnTransport = SettingsStore.normalizeTurnTransport(params.turnTransport)
                 cmd.add("-turn-transport")
                 cmd.add(turnTransport)
-                val turnHosts = params.turnHosts.trim()
+                val turnHosts = if (binding == null) params.turnHosts.trim() else ""
                 if (turnHosts.isNotEmpty()) {
                     cmd.add("-turn")
                     cmd.add(turnHosts)
@@ -571,6 +550,7 @@ object TunnelManager {
                     }
                 }
 
+                if (binding == null) {
                 setConnectionPipelineCurrent(ConnectionStep.DNS)
                 var dnsProbe = GoDnsProbe.check(params.goDnsArg, networkDns = networkDns)
                 if (isSwitching && !dnsProbe.reachable) {
@@ -633,8 +613,13 @@ object TunnelManager {
                     advanceConnectionPipeline(ConnectionStep.DNS, ConnectionStep.VK)
                 }
 
-                if (!params.vkAuthMode.equals("anonymous", ignoreCase = true)) {
                     try {
+                        if (!VkAuthWebViewManager.hasVkSessionCookie()) {
+                            VkAuthWebViewManager.loginOnly(appContext).getOrThrow()
+                        }
+                        stats.value = "VK: создание звонков…"
+                        val hashList = VkCallHashGenerator.generateHashes(appContext, totalWorkers).getOrThrow()
+                        cmd.addAll(listOf("-vk", hashList.joinToString(",")))
                         stats.value = "VK: вход в звонок…"
                         updateLog("vk_auth_start", "[VK Auth] Вход в звонок…", 5, false)
                         setConnectionPipelineCurrent(ConnectionStep.VK)
@@ -654,6 +639,8 @@ object TunnelManager {
                         abortStart(isSwitching, msg)
                         return@launch
                     }
+                } else {
+                    advanceConnectionPipeline(ConnectionStep.DNS, ConnectionStep.WRAP)
                 }
 
                 if (!isActive) {
@@ -668,6 +655,11 @@ object TunnelManager {
                 // Set LD_LIBRARY_PATH
                 val env = pb.environment()
                 env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+                if (binding != null) {
+                    env["MRTT_BINDING_PROVIDER"] = binding.provider
+                    env["MRTT_BINDING_URL"] = binding.endpoint
+                    env["MRTT_BINDING_GRANT"] = binding.grant
+                }
 
                 process = pb.start()
                 processStartedAtMs = System.currentTimeMillis()
@@ -1402,21 +1394,8 @@ object TunnelManager {
     }
 
     private fun handleHashError() {
-        val params = currentParams ?: return
-        val context = lastContext?.get() ?: return
-
         currentHashErrorCount = 0
-        forceRegenerateUA = true // Перегенерируем UA при следующих ошибках
-
-        if (params.secondaryVkHash.isNotEmpty() && activeHashIndex == 0) {
-            updateLog("hash_switch", "Основной хеш мертв. Переключение на запасной...", 50, true)
-            activeHashIndex = 1
-            stopOnlyProcess()
-            start(context, params, isSwitching = true)
-        } else {
-            val msg = if (activeHashIndex == 1) "Запасной хеш тоже мертв. Отключение." else "Хеш умер, запасного нет. Отключение."
-            handleCriticalError(msg)
-        }
+        handleCriticalError("Звонки VK недоступны. Подключитесь заново или проверьте вход в VK.")
     }
 
     // ==================== WATCHDOG ====================

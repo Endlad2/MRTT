@@ -1,0 +1,168 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type bindingGrant struct {
+	Provider  string `json:"provider"`
+	Account   string `json:"account"`
+	Peer      string `json:"peer"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+type bindingRegistry struct {
+	Sockets map[string]string       `json:"sockets"`
+	Grants  map[string]bindingGrant `json:"grants"`
+}
+
+type bindingLease struct {
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+	URLs      []string `json:"urls"`
+	ExpiresAt int64    `json:"expires_at"`
+}
+
+func readBindingRegistry(path string) (bindingRegistry, error) {
+	var registry bindingRegistry
+	file, err := os.Open(path)
+	if err != nil {
+		return registry, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return registry, errors.New("реестр привязок должен быть закрытым обычным файлом")
+	}
+	const maxRegistry = 2 << 20
+	raw, err := io.ReadAll(io.LimitReader(file, maxRegistry+1))
+	if err != nil || len(raw) > maxRegistry || json.Unmarshal(raw, &registry) != nil ||
+		registry.Sockets == nil || registry.Grants == nil {
+		return registry, errors.New("неверный реестр привязок TURN")
+	}
+	for provider, socket := range registry.Sockets {
+		if (provider != "vk" && provider != "max") || !filepath.IsAbs(socket) {
+			return registry, errors.New("неверный адаптер привязки TURN")
+		}
+	}
+	return registry, nil
+}
+
+func turnBindingHandler(path string) http.HandlerFunc {
+	requestSlots := make(chan struct{}, 16)
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		encoded, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		secret, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+		if !ok || err != nil || len(secret) != 32 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		select {
+		case requestSlots <- struct{}{}:
+			defer func() { <-requestSlots }()
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var request struct {
+			Provider string `json:"provider"`
+			Peer     string `json:"peer"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		registry, err := readBindingRegistry(path)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		digest := sha256.Sum256(secret)
+		grant, exists := registry.Grants[hex.EncodeToString(digest[:])]
+		now := time.Now().Unix()
+		if !exists || grant.Provider != request.Provider || grant.Peer != request.Peer ||
+			grant.Account == "" || grant.Peer == "" || grant.ExpiresAt <= now {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		socket := registry.Sockets[grant.Provider]
+		if socket == "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		lease, err := requestBindingLease(r.Context(), socket, grant)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		current, err := readBindingRegistry(path)
+		if err != nil || current.Grants[hex.EncodeToString(digest[:])] != grant ||
+			current.Sockets[grant.Provider] != socket || time.Now().Unix() >= grant.ExpiresAt {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writeAdminJSON(w, http.StatusOK, lease)
+	}
+}
+
+func requestBindingLease(ctx context.Context, socket string, grant bindingGrant) (bindingLease, error) {
+	var lease bindingLease
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}
+	client := &http.Client{
+		Transport: transport, Timeout: 8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	body, _ := json.Marshal(map[string]string{"provider": grant.Provider, "account": grant.Account, "peer": grant.Peer})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://adapter/lease", bytes.NewReader(body))
+	if err != nil {
+		return lease, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return lease, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return lease, errors.New("адаптер не выдал TURN-доступ")
+	}
+	const maxLease = 16 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLease+1))
+	now := time.Now().Unix()
+	if err != nil || len(raw) > maxLease || json.Unmarshal(raw, &lease) != nil ||
+		len(lease.Username) == 0 || len(lease.Username) > 512 || len(lease.Password) == 0 ||
+		len(lease.Password) > 512 || len(lease.URLs) == 0 || len(lease.URLs) > 8 ||
+		lease.ExpiresAt <= now+10 || lease.ExpiresAt > now+600 || lease.ExpiresAt > grant.ExpiresAt {
+		return lease, errors.New("адаптер выдал некорректный TURN-доступ")
+	}
+	for _, address := range lease.URLs {
+		if !strings.HasPrefix(address, "turn:") || len(address) > 512 {
+			return lease, errors.New("адаптер выдал некорректный TURN-адрес")
+		}
+	}
+	return lease, nil
+}

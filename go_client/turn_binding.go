@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+)
+
+type turnBinding struct {
+	provider string
+	endpoint string
+	grant    string
+	peer     string
+	client   *http.Client
+}
+
+var activeTurnBinding *turnBinding
+
+func loadTurnBinding(peer string) (*turnBinding, error) {
+	provider := os.Getenv("MRTT_BINDING_PROVIDER")
+	endpoint := os.Getenv("MRTT_BINDING_URL")
+	grant := os.Getenv("MRTT_BINDING_GRANT")
+	os.Unsetenv("MRTT_BINDING_GRANT")
+	if provider == "" && endpoint == "" && grant == "" {
+		return nil, nil
+	}
+	parsed, err := url.Parse(endpoint)
+	secret, decodeErr := base64.RawURLEncoding.Strict().DecodeString(grant)
+	if (provider != "vk" && provider != "max") || err != nil ||
+		parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil ||
+		parsed.Path != "/api/turn-binding" || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		decodeErr != nil || len(secret) != 32 || peer == "" {
+		return nil, errors.New("неверная конфигурация серверной привязки TURN")
+	}
+	client := &http.Client{
+		Timeout:       12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &turnBinding{provider, endpoint, grant, peer, client}, nil
+}
+
+func (b *turnBinding) credentials(ctx context.Context) (string, string, []string, error) {
+	payload, _ := json.Marshal(map[string]string{"provider": b.provider, "peer": b.peer})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", "", nil, errors.New("неверный адрес сервера привязки TURN")
+	}
+	req.Header.Set("Authorization", "Bearer "+b.grant)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return "", "", nil, errors.New("сервер привязки TURN недоступен или не прошёл проверку TLS")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", "", nil, errors.New("сервер отклонил ключ привязки TURN")
+	default:
+		return "", "", nil, errors.New("сервер привязки сейчас не выдаёт TURN-доступ")
+	}
+	var result struct {
+		Username  string   `json:"username"`
+		Password  string   `json:"password"`
+		URLs      []string `json:"urls"`
+		ExpiresAt int64    `json:"expires_at"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10+1))
+	if err != nil || len(raw) > 16<<10 || json.Unmarshal(raw, &result) != nil {
+		return "", "", nil, errors.New("неверный ответ сервера привязки TURN")
+	}
+	now := time.Now().Unix()
+	urls := turnURLsToAddresses(result.URLs)
+	if len(result.Username) == 0 || len(result.Username) > 512 || len(result.Password) == 0 ||
+		len(result.Password) > 512 || len(urls) == 0 || len(urls) > 8 ||
+		result.ExpiresAt <= now+10 || result.ExpiresAt > now+600 {
+		return "", "", nil, errors.New("сервер выдал неполный или просроченный TURN-доступ")
+	}
+	return result.Username, result.Password, urls, nil
+}

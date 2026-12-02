@@ -25,10 +25,10 @@ class SettingsStore(context: Context) {
     private val appContext = context.applicationContext
     companion object {
         /** Макс. потоков при входе через аккаунт VK (лимит TURN relay на звонок). */
-        const val VK_ACCOUNT_MAX_WORKERS = 4
+        const val VK_ACCOUNT_MAX_WORKERS = 10
         /** Потоков в одной группе Go-клиента (workersPerGroup). */
         const val WORKERS_PER_VK_GROUP = 9
-        const val MAX_VK_HASHES = 6
+        const val MAX_VK_HASHES = 10
         /** Потолок потоков Go-клиента (go_client/main.go, maxWorkers). */
         const val MAX_TOTAL_WORKERS = 162
 
@@ -406,7 +406,7 @@ class SettingsStore(context: Context) {
     // ═══ Captcha Solve Mode ═══
     val captchaMode: Flow<String> = dataStore.data.map { it[CAPTCHA_MODE] ?: "auto" }
     val captchaSolveMethod: Flow<String> = dataStore.data.map { it[CAPTCHA_SOLVE_METHOD] ?: "auto" }
-    val vkAuthMode: Flow<String> = dataStore.data.map { it[VK_AUTH_MODE] ?: "anonymous" }
+    val vkAuthMode: Flow<String> = kotlinx.coroutines.flow.flowOf("account")
     val vkAnonPath: Flow<String> = dataStore.data.map { it[VK_ANON_PATH] ?: "vkcalls" }
     val goDnsPreset: Flow<String> = dataStore.data.map { normalizeGoDnsPreset(it[GO_DNS_PRESET]) }
     val goDnsCustom: Flow<String> = dataStore.data.map { it[GO_DNS_CUSTOM] ?: "" }

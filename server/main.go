@@ -47,9 +47,18 @@ func main() {
 	instance := flag.String("instance", "", "имя экземпляра под управлением панели")
 	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
 	noWeb := flag.Bool("no-web", false, "выключить HTTP API и HTTPS admin API")
+	bindings := flag.String("turn-bindings", "", "закрытый JSON-реестр привязок TURN для HTTPS API")
 	desired := flag.String("desired", "", "путь к JSON со списком паролей панели")
 	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
+	if *bindings != "" {
+		if *noWeb || *adminListen == "" {
+			log.Fatal("[TURN] --turn-bindings требует HTTPS admin API")
+		}
+		if _, err := readBindingRegistry(*bindings); err != nil {
+			log.Fatalf("[TURN] %v", err)
+		}
+	}
 	explicitConfigDir := false
 	flag.Visit(func(f *flag.Flag) {
 		explicitConfigDir = explicitConfigDir || f.Name == "config-dir"
@@ -267,6 +276,9 @@ func main() {
 			go func() {
 				mux := http.NewServeMux()
 				registerAdminAPIRoutes(mux)
+				if *bindings != "" {
+					mux.HandleFunc("/api/turn-binding", turnBindingHandler(*bindings))
+				}
 				server := &http.Server{
 					Addr:              *adminListen,
 					Handler:           http.MaxBytesHandler(mux, 64<<10),

@@ -759,6 +759,9 @@ func isWebViewCaptchaTimeout(err error) bool {
 // ─── GetCreds returns TURN credentials for a given stream ───
 
 func GetCreds(ctx context.Context, link string, streamID int) (string, string, []string, error) {
+	if activeTurnBinding != nil {
+		return activeTurnBinding.credentials(ctx)
+	}
 	return getVkCredsCached(ctx, link, streamID)
 }
 

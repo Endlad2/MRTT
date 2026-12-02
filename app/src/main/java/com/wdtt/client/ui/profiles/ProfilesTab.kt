@@ -501,7 +501,7 @@ fun ProfilesTab(
         val port = portInput.toIntOrNull()?.coerceIn(1, 65535) ?: 9000
         val password = passwordInput
         
-        if (name.isBlank() || peer.isBlank() || (!useGlobalHashesInput && hashes.isBlank()) || password.isBlank()) {
+        if (name.isBlank() || peer.isBlank() || password.isBlank()) {
             editorVisible = true // Revert if validation fails
             return
         }
@@ -553,36 +553,6 @@ fun ProfilesTab(
                     OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Название") }, singleLine = true)
                     OutlinedTextField(value = peerInput, onValueChange = { peerInput = it }, label = { Text("Peer") }, singleLine = true)
                     
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { useGlobalHashesInput = !useGlobalHashesInput }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Использовать общие хеши",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        androidx.compose.material3.Switch(
-                            checked = useGlobalHashesInput,
-                            onCheckedChange = { useGlobalHashesInput = it }
-                        )
-                    }
-
-                    if (!useGlobalHashesInput) {
-                        OutlinedTextField(value = hashesInput, onValueChange = { hashesInput = it }, label = { Text("VK-хеши") }, minLines = 2)
-                    } else {
-                        OutlinedTextField(
-                            value = globalHashes.ifEmpty { "Не заданы (настройте на главной)" },
-                            onValueChange = {},
-                            label = { Text("VK Хеши (из главной вкладки)") },
-                            minLines = 2,
-                            enabled = false,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                     
                     OutlinedTextField(
                         value = workersInput,

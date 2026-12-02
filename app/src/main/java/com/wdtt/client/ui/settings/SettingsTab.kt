@@ -230,7 +230,7 @@ fun SettingsTabContent(
     var useWVCaptcha by rememberSaveable { mutableStateOf(false) }
     var isManualMode by rememberSaveable { mutableStateOf(true) }
     var wbvManualMode by rememberSaveable { mutableStateOf(true) }
-    var vkAccountAuth by rememberSaveable { mutableStateOf(false) }
+    val vkAccountAuth = true
     var vkAuthBusy by remember { mutableStateOf(false) }
     var vkLoggedIn by remember { mutableStateOf(false) }
     var manualPortsEnabled by rememberSaveable { mutableStateOf(false) }
@@ -358,7 +358,6 @@ fun SettingsTabContent(
         useWVCaptcha = captchaMode != "rjs"
         wbvManualMode = wbvCaptchaMethod != "auto"
         isManualMode = if (captchaMode == "wv") wbvManualMode else captchaMethod != "auto"
-        vkAccountAuth = !vkAuthMode.equals("anonymous", ignoreCase = true)
         goDnsCustomInput = settingsStore.goDnsCustom.first()
         goDnsDohCustomInput = settingsStore.goDnsDohCustom.first().ifBlank {
             val legacy = settingsStore.goDnsCustom.first()
@@ -487,8 +486,7 @@ fun SettingsTabContent(
     val isHashesValid = combinedHashes.isNotBlank()
     val socksAuthValid = connectionMode != SettingsStore.CONNECTION_MODE_SOCKS || !socksAuthEnabled ||
         (socksUsernameInput.isNotBlank() && socksPasswordInput.isNotBlank())
-    val isValid = isPeerValid && isHashesValid && savedConnectionPassword.isNotBlank() &&
-        !hasInputHashErrors && socksAuthValid
+    val isValid = isPeerValid && savedConnectionPassword.isNotBlank() && socksAuthValid
     val effectiveServerDtlsPort = if (manualPortsEnabled) serverDtlsPortInput.toIntOrNull()?.coerceIn(1, 65535) ?: 56000 else 56000
     val effectiveLocalPort = if (manualPortsEnabled) portInput.toIntOrNull()?.coerceIn(1, 65535) ?: 9000 else 9000
     fun startTunnelService() {
@@ -644,7 +642,7 @@ fun SettingsTabContent(
     }
 
     if (showHashesDialog) {
-        val activeParts = currentHashesRaw.split(Regex("[,\\s\\n]+")).filter { it.isNotEmpty() }
+        val activeParts = currentHashesRaw.split(Regex("[,;\\s]+")).filter { it.isNotEmpty() }
         val captchaModeForCheck by settingsStore.captchaMode.collectAsStateWithLifecycle(initialValue = "auto")
         val goDnsArgForCheck = remember(goDnsPreset, goDnsCustomInput, goDnsDohCustomInput) {
             when (SettingsStore.normalizeGoDnsPreset(goDnsPreset)) {
@@ -660,23 +658,12 @@ fun SettingsTabContent(
             }
         }
         HashesDialog(
-            hash1 = activeParts.getOrElse(0) { "" },
-            hash2 = activeParts.getOrElse(1) { "" },
-            hash3 = activeParts.getOrElse(2) { "" },
-            hash4 = activeParts.getOrElse(3) { "" },
-            hash5 = activeParts.getOrElse(4) { "" },
-            hash6 = activeParts.getOrElse(5) { "" },
+            hashes = activeParts,
             captchaMode = captchaModeForCheck,
             vkAnonPath = vkAnonPath,
             goDnsArg = goDnsArgForCheck,
-            onSave = { h1, h2, h3, h4, h5, h6 ->
-                val cleaned1 = stripVkUrlStatic(h1)
-                val cleaned2 = stripVkUrlStatic(h2)
-                val cleaned3 = stripVkUrlStatic(h3)
-                val cleaned4 = stripVkUrlStatic(h4)
-                val cleaned5 = stripVkUrlStatic(h5)
-                val cleaned6 = stripVkUrlStatic(h6)
-                val combined = normalizeHashes(cleaned1, cleaned2, cleaned3, cleaned4, cleaned5, cleaned6)
+            onSave = { values ->
+                val combined = normalizeHashes(*values.toTypedArray())
                 
                 scope.launch {
                     val currentProfileIdStr = settingsStore.currentProfileId.first()
@@ -2240,7 +2227,8 @@ fun SettingsTabContent(
             )
 
             OutlinedButton(
-                onClick = { showHashesDialog = true },
+                 onClick = {},
+                 enabled = false,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -2255,7 +2243,7 @@ fun SettingsTabContent(
             ) {
                 Icon(Icons.Default.Tag, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("VK Хеши ($filledHashCount)", fontWeight = FontWeight.SemiBold)
+                 Text("Звонки создаются из аккаунта VK", fontWeight = FontWeight.SemiBold)
             }
 
             val errorTexts = hashErrors.filter { !it.contains("короткий") }
@@ -2338,21 +2326,11 @@ fun SettingsTabContent(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "Если анонимный режим не работает — включите и войдите в свой аккаунт VK. Подключение стабильнее.",
+                            "Войдите в VK, чтобы приложение само создавало звонки для подключения.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
-                        checked = vkAccountAuth,
-                        enabled = !tunnelRunning && !vkAuthBusy,
-                        onCheckedChange = { enabled ->
-                            vkAccountAuth = enabled
-                            scope.launch {
-                                settingsStore.saveVkAuthMode(if (enabled) "account" else "anonymous")
-                            }
-                        }
-                    )
                 }
 
                 if (vkAccountAuth) {
@@ -2698,35 +2676,23 @@ private fun roundToGroup(value: Float, maxW: Float = 96f, accountMode: Boolean =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HashesDialog(
-    hash1: String,
-    hash2: String,
-    hash3: String,
-    hash4: String,
-    hash5: String = "",
-    hash6: String = "",
+    hashes: List<String>,
     captchaMode: String = "auto",
     vkAnonPath: String = "vkcalls",
     goDnsArg: String = "yandex",
-    onSave: (String, String, String, String, String, String) -> Unit,
+    onSave: (List<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var h1 by remember { mutableStateOf(hash1) }
-    var h2 by remember { mutableStateOf(hash2) }
-    var h3 by remember { mutableStateOf(hash3) }
-    var h4 by remember { mutableStateOf(hash4) }
-    var h5 by remember { mutableStateOf(hash5) }
-    var h6 by remember { mutableStateOf(hash6) }
+    val slots = remember { mutableStateListOf(*Array(SettingsStore.MAX_VK_HASHES) { hashes.getOrElse(it) { "" } }) }
     var isChecking by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
     var checkJob by remember { mutableStateOf<Job?>(null) }
     var checkResults by remember { mutableStateOf<Map<Int, com.wdtt.client.HashCheckResult>>(emptyMap()) }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val currentHashes = remember(h1, h2, h3, h4, h5, h6) {
-        listOf(h1, h2, h3, h4, h5, h6).map { stripVkUrlStatic(it) }
-    }
+    val currentHashes = slots.map { stripVkUrlStatic(it) }
     val filledHashes = remember(currentHashes) {
         currentHashes.filter { it.isNotBlank() }
     }
@@ -2768,17 +2734,10 @@ fun HashesDialog(
                 }
                 result.fold(
                     onSuccess = { newHashes ->
-                        val slots = mutableListOf(h1, h2, h3, h4, h5, h6)
                         newHashes.forEach { hash ->
                             val idx = slots.indexOfFirst { it.isBlank() }
                             if (idx >= 0) slots[idx] = hash
                         }
-                        h1 = slots[0]
-                        h2 = slots[1]
-                        h3 = slots[2]
-                        h4 = slots[3]
-                        h5 = slots[4]
-                        h6 = slots[5]
                         Toast.makeText(
                             context,
                             "Создано хешей: ${newHashes.size}",
@@ -3014,23 +2973,23 @@ fun HashesDialog(
                         )
                     }
 
-                    listOf(
-                        Triple("1", h1) { v: String -> h1 = v },
-                        Triple("2", h2) { v: String -> h2 = v },
-                        Triple("3", h3) { v: String -> h3 = v },
-                        Triple("4", h4) { v: String -> h4 = v },
-                        Triple("5", h5) { v: String -> h5 = v },
-                        Triple("6", h6) { v: String -> h6 = v }
-                    ).take(SettingsStore.MAX_VK_HASHES).forEachIndexed { idx, (label, value, onChange) ->
+                    slots.forEachIndexed { idx, value ->
                         HashSlotCard(
                             slot = idx + 1,
-                            label = label,
+                            label = (idx + 1).toString(),
                             required = idx == 0,
                             value = value,
                             result = checkResults[idx + 1],
                             enabled = !isChecking && !isGenerating,
                             onValueChange = { raw ->
-                                onChange(stripVkUrlStatic(raw.filter { c -> c != ' ' && c != '\n' }))
+                                val pasted = raw.split(Regex("[,;\\s]+")).filter { it.isNotBlank() }
+                                if (pasted.size > 1) {
+                                    pasted.take(slots.size - idx).forEachIndexed { offset, item ->
+                                        slots[idx + offset] = stripVkUrlStatic(item)
+                                    }
+                                } else {
+                                    slots[idx] = stripVkUrlStatic(raw.trim())
+                                }
                             },
                             onCopy = {
                                 val cleaned = stripVkUrlStatic(value)
@@ -3083,11 +3042,11 @@ fun HashesDialog(
                     Button(
                         onClick = {
                             cancelHashCheck(updateUi = false)
-                            onSave(h1, h2, h3, h4, h5, h6)
+                            onSave(slots.toList())
                         },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
-                        enabled = h1.isNotBlank() && h1.length >= 16 && !isChecking,
+                        enabled = checkableHashes.isNotEmpty() && !isChecking,
                         colors = ButtonDefaults.buttonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
                         contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {

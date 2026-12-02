@@ -176,7 +176,7 @@ func main() {
 	deviceID := flag.String("device-id", "unknown", "уникальный ID устройства")
 	connPassword := flag.String("password", "", "пароль подключения")
 	captchaMode := flag.String("captcha-mode", "auto", "режим обхода капчи (auto/wv/rjs)")
-	vkAuthMode := flag.String("vk-auth", "anonymous", "режим VK авторизации (account/anonymous)")
+	vkAuthMode := flag.String("vk-auth", "account", "авторизация через аккаунт VK")
 	vkAnonPath := flag.String("vk-anon-path", "vkcalls", "анонимный путь VK TURN (vkcalls/legacy)")
 	vkCredsFile := flag.String("vk-creds-file", "", "файл с TURN кредами от аккаунта VK")
 	goDNS := flag.String("go-dns", "yandex", "DNS для VK (yandex/cloudflare/google, doh-yandex/doh-cloudflare/doh-google, custom:IP или doh:URL)")
@@ -199,6 +199,17 @@ func main() {
 	diagTrigger := flag.String("diag-trigger", "", "файл-триггер: появился — запустить проверку (для приложения)")
 
 	flag.Parse()
+	binding, err := loadTurnBinding(*peerAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	activeTurnBinding = binding
+	if *vkAuthMode != "account" {
+		log.Fatal("[VK] Подключение без авторизации отключено")
+	}
+	if binding != nil && (*host != "" || *port != "" || *checkHashes) {
+		log.Fatal("[TURN] Серверная привязка несовместима с переопределением TURN или проверкой VK-хешей")
+	}
 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
 	if activeConnMode != "socks" && activeConnMode != "rawtun" {
 		activeConnMode = "vpn"
@@ -221,6 +232,9 @@ func main() {
 	}
 
 	hashes := ParseHashes(*vkHash)
+	if binding != nil {
+		hashes = []string{"server-binding-" + binding.provider}
+	}
 	if *checkHashes {
 		if len(hashes) == 0 {
 			log.Fatal("[CHECK] Нужен -vk со списком хешей")
@@ -234,12 +248,16 @@ func main() {
 		return
 	}
 
-	log.Printf("[КЛИЕНТ] VK auth mode: %s", activeVkAuthMode)
-	if activeVkAuthMode == "anonymous" {
+	if binding != nil {
+		log.Printf("[КЛИЕНТ] Серверная привязка TURN: %s", binding.provider)
+	} else {
+		log.Printf("[КЛИЕНТ] VK auth mode: %s", activeVkAuthMode)
+	}
+	if binding == nil && activeVkAuthMode == "anonymous" {
 		log.Printf("[КЛИЕНТ] VK anon path: %s", activeVkAnonPath)
 	}
 
-	if *peerAddr == "" || *vkHash == "" {
+	if *peerAddr == "" || (binding == nil && *vkHash == "") {
 		log.Fatal("[КЛИЕНТ] Нужны -peer и -vk")
 	}
 
@@ -262,26 +280,14 @@ func main() {
 		log.Fatalf("[КЛИЕНТ] WRAP key derive: %v", err)
 	}
 
-	// Лимит воркеров: 27 на хеш × 6 хешей (SettingsStore.MAX_TOTAL_WORKERS).
 	maxWorkers := 162
-	if *numW > maxWorkers {
-		*numW = maxWorkers
+	if binding != nil {
+		maxWorkers = 100
+	} else if getVkAuthMode() == "account" {
+		maxWorkers = max(4, len(hashes))
 	}
-	if getVkAuthMode() == "account" {
-		const accountMaxWorkers = 4
-		if *numW > accountMaxWorkers {
-			log.Printf("[КЛИЕНТ] Аккаунт VK: TURN-квота ~%d relay на сессию, потоков %d -> %d", accountMaxWorkers, *numW, accountMaxWorkers)
-			*numW = accountMaxWorkers
-		}
-		if *numW < 1 {
-			*numW = 1
-		}
-	} else {
-		if *numW < workersPerGroup {
-			*numW = workersPerGroup
-		}
-		*numW = (*numW / workersPerGroup) * workersPerGroup
-	}
+	*numW = min(maxWorkers, max(*numW, len(hashes)))
+	groupSizes := workerGroupSizes(*numW, len(hashes), maxWorkers)
 
 	activeTurnTransport := normalizeTurnTransport(*turnTransport)
 	if strings.TrimSpace(*turnTransport) == "" && *turnTCP {
@@ -377,7 +383,7 @@ func main() {
 		localPort = "9000"
 	}
 
-	numGroups := (*numW + workersPerGroup - 1) / workersPerGroup
+	numGroups := len(groupSizes)
 
 	wrapStatus := "OFF"
 	if len(wrapKey) == wrapKeyLen {
@@ -530,8 +536,7 @@ func main() {
 
 	var prevWaitReady <-chan struct{}
 
-	for g := 0; g < numGroups; g++ {
-		isFirst := (g == 0)
+	for g, groupSize := range groupSizes {
 
 		var myWaitReady <-chan struct{}
 		var mySignalReady chan<- struct{}
@@ -545,16 +550,6 @@ func main() {
 			prevWaitReady = ch
 		}
 
-		startIdx := g * workersPerGroup
-		endIdx := startIdx + workersPerGroup
-		if endIdx > *numW {
-			endIdx = *numW
-		}
-		groupSize := endIdx - startIdx
-		if groupSize <= 0 {
-			continue
-		}
-
 		ids := make([]int, groupSize)
 		for i := range ids {
 			ids[i] = workerIDCounter
@@ -562,17 +557,12 @@ func main() {
 		}
 
 		gID := g + 1
-		var cc chan<- string
-		if isFirst {
-			cc = configCh
-		}
-
 		wg.Add(1)
-		go func(groupID int, isFirstGroup bool, configChan chan<- string, workerIds []int, startHashIndex int, waitR <-chan struct{}, sigR chan<- struct{}) {
+		go func(groupID int, workerIds []int, startHashIndex int, waitR <-chan struct{}, sigR chan<- struct{}) {
 			defer wg.Done()
 			WorkerGroup(ctx, groupID, startHashIndex, tp, peer, disp, localPort,
-				isFirstGroup, configChan, workerIds, &pauseFlag, *deviceID, *connPassword, stats, waitR, sigR)
-		}(gID, isFirst, cc, ids, g, myWaitReady, mySignalReady)
+				true, configCh, workerIds, &pauseFlag, *deviceID, *connPassword, stats, waitR, sigR)
+		}(gID, ids, g, myWaitReady, mySignalReady)
 	}
 
 	wg.Wait()

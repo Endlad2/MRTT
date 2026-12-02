@@ -12,6 +12,20 @@ import (
 )
 
 const workersPerGroup = 9
+const maxVKHashes = 10
+
+func workerGroupSizes(workers, hashCount, limit int) []int {
+	workers = min(limit, max(workers, hashCount))
+	groups := max(hashCount, (workers+workersPerGroup-1)/workersPerGroup)
+	sizes := make([]int, groups)
+	for i := range sizes {
+		sizes[i] = workers / groups
+		if i < workers%groups {
+			sizes[i]++
+		}
+	}
+	return sizes
+}
 
 const allocateGateInterval = 100 * time.Millisecond
 
@@ -76,6 +90,7 @@ func WorkerGroup(
 		log.Printf("[ГРУППА #%d] Ожидание сигнала от предыдущей группы...", groupID)
 		select {
 		case <-waitReady:
+		case <-time.After(1500 * time.Millisecond):
 		case <-ctx.Done():
 			return
 		}
@@ -334,6 +349,9 @@ func ParseHashes(raw string) []string {
 			}
 			seen[h] = struct{}{}
 			result = append(result, h)
+			if len(result) == maxVKHashes {
+				break
+			}
 		}
 	}
 	return result
