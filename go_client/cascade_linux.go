@@ -152,23 +152,14 @@ func openCascadeTUN(iface string) (*os.File, error) {
 		return nil, err
 	}
 	request.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI | unix.IFF_TUN_EXCL)
-	file, err := os.OpenFile("/dev/net/tun", os.O_RDWR|unix.O_NONBLOCK, 0)
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := file.SyscallConn()
-	if err != nil {
-		file.Close()
+	if err := unix.IoctlIfreq(fd, unix.TUNSETIFF, request); err != nil {
+		unix.Close(fd)
 		return nil, err
 	}
-	var ioctlErr error
-	if err := raw.Control(func(fd uintptr) { ioctlErr = unix.IoctlIfreq(int(fd), unix.TUNSETIFF, request) }); err != nil {
-		file.Close()
-		return nil, err
-	}
-	if ioctlErr != nil {
-		file.Close()
-		return nil, ioctlErr
-	}
-	return file, nil
+	// Linux registers the driver's poll wait queue only once the TUN is attached.
+	return os.NewFile(uintptr(fd), "/dev/net/tun"), nil
 }
