@@ -363,6 +363,32 @@ class SettingsStore(context: Context) {
         prefs[TURN_TRANSPORT]?.let { normalizeTurnTransport(it) }
             ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP
     }
+
+    internal data class TransportScreenState(
+        val profileId: String = "",
+        val endpoint: String = "",
+        val mode: String = CONNECTION_MODE_VPN,
+        val direct: Boolean = false,
+        val turn: String = TURN_TRANSPORT_TCP,
+        val workers: Int = 9,
+    )
+
+    internal val transportScreenState = dataStore.data.map { prefs ->
+        val peer = prefs[PEER].orEmpty()
+        val mode = normalizeConnectionMode(prefs[CONNECTION_MODE])
+        val direct = prefs[NO_DTLS_ENABLED] ?: false
+        val manual = prefs[MANUAL_PORTS_ENABLED] ?: false
+        val endpoint = when {
+            peer.isBlank() -> ""
+            mode == CONNECTION_MODE_RAWTUN -> PeerAddress.withPort(peer, if (manual) prefs[SERVER_RAW_PORT] ?: 56003 else 56003)
+            direct -> PeerAddress.withPort(peer, if (manual) prefs[SERVER_DIRECT_PORT] ?: 56002 else 56002)
+            else -> PeerAddress.ensurePort(peer, if (manual) prefs[SERVER_DTLS_PORT] ?: 56000 else 56000)
+        }
+        TransportScreenState(prefs[CURRENT_PROFILE_ID].orEmpty(), endpoint, mode, direct,
+            prefs[TURN_TRANSPORT]?.let(::normalizeTurnTransport)
+                ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP,
+            prefs[WORKERS_PER_HASH] ?: 9)
+    }
     val turnHosts: Flow<String> = dataStore.data.map { it[TURN_HOSTS] ?: "" }
     val sni: Flow<String> = dataStore.data.map { it[SNI] ?: "" }
 

@@ -26,7 +26,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -282,6 +283,7 @@ fun MainScreen(
     var showQuickSettings by rememberSaveable { mutableStateOf(false) }
     var handledSettingsRequest by rememberSaveable { mutableLongStateOf(0L) }
     val tabStateHolder = rememberSaveableStateHolder()
+    val transportState = settingsStore.transportScreenState.collectAsStateWithLifecycle(SettingsStore.TransportScreenState())
     val updateCheckIntervalHours by settingsStore.updateCheckIntervalHours.collectAsStateWithLifecycle(
         initialValue = DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
     )
@@ -479,7 +481,7 @@ fun MainScreen(
                             openProfiles = { selectedTab = 2 },
                             onConnectRequested = { pendingSwitchToLogs = true },
                         )
-                        5 -> SettingsTab(onOpenProfiles = { selectedTab = 2 })
+                        5 -> SettingsTab(settingsStore, transportState.value, onOpenProfiles = { selectedTab = 2 })
                         1 -> ServersTab()
                         2 -> MrttProfiles(
                             onOpened = { selectedTab = 5 },
@@ -546,7 +548,6 @@ fun MainScreen(
 
 }
 
-@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 private fun ProxyNavigationBar(
     navItems: List<NavItem>,
@@ -559,64 +560,42 @@ private fun ProxyNavigationBar(
     val colors = MaterialTheme.colorScheme
     val unselectedColor = colors.onSurfaceVariant
     val shellShape = RoundedCornerShape(28.dp)
-    val indicatorShape = RoundedCornerShape(20.dp)
-    val selectedVisualIndex = navItems.indexOfFirst { it.id == selectedTab }.coerceAtLeast(0)
-    val indicatorIndex = remember { Animatable(selectedVisualIndex.toFloat()) }
-
-    LaunchedEffect(selectedVisualIndex, navItems) {
-        indicatorIndex.animateTo(selectedVisualIndex.toFloat(), tween(140))
-    }
-
-    BoxWithConstraints(
+    val tabShape = RoundedCornerShape(24.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        val trackPadding = 4.dp
-        val itemWidth = (maxWidth - trackPadding * 2) / navItems.size
-
         Surface(
             shape = shellShape,
             color = Color.Transparent,
             tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth().mrttGlass(shellShape)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(66.dp)
-            ) {
-                Surface(
-                    shape = indicatorShape,
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .offset { androidx.compose.ui.unit.IntOffset((trackPadding + itemWidth * indicatorIndex.value).roundToPx(), 0) }
-                        .padding(vertical = 4.dp)
-                        .width(itemWidth)
-                        .fillMaxHeight()
-                        .mrttGlass(indicatorShape, selected = true)
-                ) {}
-
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = trackPadding, vertical = 7.dp)
+                        .fillMaxWidth().height(66.dp)
+                        .padding(4.dp)
                         .selectableGroup()
                 ) {
                     navItems.forEachIndexed { index, item ->
                         val selected = item.id == selectedTab
                         val iconColor = if (selected) colors.onSurface else unselectedColor
+                        val highlight = animateFloatAsState(if (selected) 1f else 0f, tween(120), label = "tab highlight")
 
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(tabShape)
                                 .selectable(selected, role = Role.Tab, onClick = { onTabSelected(index) }),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            contentAlignment = Alignment.Center,
                         ) {
+                            Box(Modifier.matchParentSize().graphicsLayer { alpha = highlight.value }
+                                .mrttGlass(tabShape, selected = true))
+                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(contentAlignment = Alignment.TopEnd) {
                                 Icon(
                                     // Плоские outlined-иконки; активная вкладка — через цветной контейнер.
@@ -644,12 +623,14 @@ private fun ProxyNavigationBar(
                                 ),
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = iconColor,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
+                            }
                         }
                     }
                 }
-            }
         }
     }
 }

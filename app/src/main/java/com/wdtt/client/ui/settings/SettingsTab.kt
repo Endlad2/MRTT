@@ -46,30 +46,15 @@ private val connectionModes = listOf(
 )
 
 @Composable
-internal fun SettingsTab(onOpenProfiles: () -> Unit) {
+internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScreenState, onOpenProfiles: () -> Unit) {
     val context = LocalContext.current
-    val store = remember(context) { SettingsStore(context) }
     val profiles = remember(context) { ProfilesStore(context) }
     val scope = rememberCoroutineScope()
-    val profileId by store.currentProfileId.collectAsStateWithLifecycle(initialValue = "")
-    val peer by store.peer.collectAsStateWithLifecycle(initialValue = "")
-    val mode by store.connectionMode.collectAsStateWithLifecycle(initialValue = SettingsStore.CONNECTION_MODE_VPN)
-    val manualPorts by store.manualPortsEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val rawPort by store.serverRawPort.collectAsStateWithLifecycle(initialValue = 56003)
-    val dtlsPort by store.serverDtlsPort.collectAsStateWithLifecycle(initialValue = 56000)
-    val directPort by store.serverDirectPort.collectAsStateWithLifecycle(initialValue = 56002)
-    val direct by store.noDtlsEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val turn by store.turnTransport.collectAsStateWithLifecycle(initialValue = SettingsStore.TURN_TRANSPORT_UDP)
-    val workers by store.workersPerHash.collectAsStateWithLifecycle(initialValue = 9)
+    val (profileId, endpoint, mode, direct, turn, workers) = state
     val running by TunnelManager.running.collectAsStateWithLifecycle()
     val starting by TunnelManager.isConnecting.collectAsStateWithLifecycle()
     val reconnecting by TunnelManager.isReconnecting.collectAsStateWithLifecycle()
     val enabled = !running && !starting && !reconnecting
-    val endpoint = if (peer.isBlank()) "" else when {
-        mode == SettingsStore.CONNECTION_MODE_RAWTUN -> PeerAddress.withPort(peer, if (manualPorts) rawPort else 56003)
-        direct -> PeerAddress.withPort(peer, if (manualPorts) directPort else 56002)
-        else -> PeerAddress.ensurePort(peer, if (manualPorts) dtlsPort else 56000)
-    }
     val ready = profileId.isNotBlank() && endpoint.isNotBlank()
     var bindingDialog by remember(profileId, endpoint) { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
@@ -85,7 +70,10 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var loginBusy by remember { mutableStateOf(false) }
     var checking by remember(profileId, endpoint) { mutableStateOf(false) }
-    var vkSignedIn by remember { mutableStateOf(VkAuthWebViewManager.hasVkSessionCookie()) }
+    var vkSignedIn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        vkSignedIn = withContext(Dispatchers.IO) { VkAuthWebViewManager.hasVkSessionCookie() }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
