@@ -192,6 +192,9 @@ func main() {
 	turnTCP := flag.Bool("turn-tcp", false, "то же, что -turn-transport tcp (оставлено для совместимости)")
 	turnTransport := flag.String("turn-transport", "", "транспорт до TURN-relay VK: udp или tcp (по умолчанию udp, или tcp при -turn-tcp)")
 	tunFdSock := flag.String("tun-fd-sock", "", "unix-сокет для получения TUN fd от Android (только -mode rawtun)")
+	cascadeTun := flag.String("cascade-tun", "", "Linux: интерфейс прямого выхода через MRTT raw-IP")
+	cascadeHook := flag.String("cascade-hook", "", "Linux: исполняемый хук настройки маршрута после поднятия TUN")
+	cascadePasswordFile := flag.String("cascade-password-file", "", "Linux: файл пароля выделенного профиля выхода")
 	diagOnly := flag.Bool("diag", false, "проверить соединение через VK (TURN, сервер, пароль, порты, MTU) и выйти")
 	diagKeyToken := flag.String("diag-key", "", "ключ диагностики сервера из ссылки (dk=)")
 	diagPortsFlag := flag.String("diag-ports", "", "порты сервера для проверки: dtls=56000,direct=56002,raw=56003")
@@ -199,6 +202,12 @@ func main() {
 	diagTrigger := flag.String("diag-trigger", "", "файл-триггер: появился — запустить проверку (для приложения)")
 
 	flag.Parse()
+	if *cascadeTun != "" {
+		if err := runCascade(ctx, *cascadeTun, *cascadeHook, *peerAddr, *deviceID, *cascadePasswordFile, *obfsMode); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	binding, err := loadTurnBinding(*peerAddr)
 	if err != nil {
 		log.Fatal(err)

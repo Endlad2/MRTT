@@ -5,20 +5,16 @@ set -euo pipefail
 if [[ $# != 5 || ! $2 =~ ^[a-zA-Z0-9_-]{1,15}$ || ! $3 =~ ^[a-zA-Z0-9_-]{1,15}$ ||
       $2 = "$3" || ! $4 =~ ^[1-9][0-9]{0,8}$ || ! $5 =~ ^[1-9][0-9]{0,4}$ ]] ||
    (( $4 <= 255 || $5 >= 32765 )); then
-    echo "Usage: $0 {up|down|remove} MRTT_TUN EXIT_WG ROUTE_TABLE RULE_PRIORITY" >&2
+    echo "Usage: $0 {guard|up|down|remove} MRTT_TUN EXIT_TUN ROUTE_TABLE RULE_PRIORITY" >&2
     exit 2
 fi
 
 action=$1 ingress=$2 egress=$3 table=$4 priority=$5
 
 # Fail closed if the exit vanishes. The rule and its blackhole survive
-# wg-quick down; only the explicit remove action restores normal forwarding.
+# the exit client stopping; only remove restores normal forwarding.
 case "$action" in
-    up)
-        [[ $(wg show "$egress" allowed-ips) =~ [[:space:]]0\.0\.0\.0/0([[:space:],]|$) ]] || {
-            echo "The exit WireGuard peer must have AllowedIPs = 0.0.0.0/0" >&2
-            exit 1
-        }
+    guard|up)
         existing=$(ip -4 rule show pref "$priority")
         expected="${priority}: iif $ingress lookup $table"
         # If the ingress is absent, iproute2 displays the rule as detached.
@@ -32,12 +28,23 @@ case "$action" in
         if [[ -z $existing ]]; then
             ip -4 rule add pref "$priority" iif "$ingress" table "$table"
         fi
+        if [[ $action == guard ]]; then
+            exit 0
+        fi
+        [[ -n $(ip -4 -o addr show dev "$egress" scope global) ]] || {
+            echo "The cascade exit interface has no IPv4 address" >&2
+            exit 1
+        }
+        # The exit accepts only the IPv4 address assigned to this client.
+        iptables -t nat -C POSTROUTING -o "$egress" -m comment --comment MRTT_CASCADE -j MASQUERADE 2>/dev/null ||
+            iptables -t nat -A POSTROUTING -o "$egress" -m comment --comment MRTT_CASCADE -j MASQUERADE
         ip -4 route replace default dev "$egress" metric 10 table "$table"
         ;;
     down)
         ip -4 route del default dev "$egress" metric 10 table "$table" 2>/dev/null || true
         ;;
     remove)
+        iptables -t nat -D POSTROUTING -o "$egress" -m comment --comment MRTT_CASCADE -j MASQUERADE 2>/dev/null || true
         ip -4 rule del pref "$priority" iif "$ingress" table "$table" 2>/dev/null || true
         ip -4 route del default dev "$egress" metric 10 table "$table" 2>/dev/null || true
         ip -4 route del blackhole default metric 32767 table "$table" 2>/dev/null || true

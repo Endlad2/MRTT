@@ -60,6 +60,20 @@ jobs:
           cd go_client
           go test -ldflags=-checklinkname=0 ./...
 
+      - name: Build Linux cascade client
+        run: |
+          mkdir -p dist/cascade
+          cp app/src/main/assets/cascade.sh dist/cascade/
+          cd go_client
+          CGO_ENABLED=0 go build -trimpath -ldflags=-checklinkname=0 -o ../dist/cascade/mrtt-exit-client-linux-amd64 .
+
+      - name: Upload Linux cascade client
+        uses: actions/upload-artifact@v4
+        with:
+          name: MRTT-linux-amd64-cascade-dev
+          path: dist/cascade/
+          if-no-files-found: error
+
       - name: Build debug APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug -PtargetAbis=arm64-v8a --no-daemon
 
