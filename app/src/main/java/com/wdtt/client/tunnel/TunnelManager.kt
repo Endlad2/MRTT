@@ -386,11 +386,11 @@ object TunnelManager {
                     }
                 }
                 val binding = try {
-                    withContext(Dispatchers.IO) { TurnBindings(appContext).forPeer(params.peer) }
+                    withContext(Dispatchers.IO) { TurnBindings(appContext).forProfile(params.profileId, params.peer) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    updateLog("binding_error", "Не удалось прочитать привязку TURN. Импортируйте её заново.", 99, true)
+                } catch (e: Exception) {
+                    updateLog("binding_error", e.message ?: "Не удалось прочитать привязку TURN. Импортируйте её заново.", 99, true)
                     abortStart(isSwitching, "Ключ привязки недоступен")
                     return@launch
                 }
@@ -2328,7 +2328,8 @@ data class TunnelParams(
     /** Ключ диагностики сервера (dk= из ссылки), пусто — нет. */
     val diagKey: String = "",
     /** Порты сервера для проверки: "dtls=56000,direct=56002,raw=56003". */
-    val diagPorts: String = ""
+    val diagPorts: String = "",
+    val profileId: String = "",
 ) {
     /** Go поднимает локальный SOCKS5 (userspace WG) вместо Android GoBackend — верно и для socks, и для rawtun. */
     val isSocksMode: Boolean

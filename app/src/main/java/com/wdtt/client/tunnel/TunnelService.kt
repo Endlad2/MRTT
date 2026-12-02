@@ -129,6 +129,7 @@ class TunnelService : Service() {
                         
                         val params = TunnelParams(
                             peer = peerWithPort,
+                            profileId = store.currentProfileId.first(),
                             vkHashes = intent.getStringExtra("vk_hashes")?.takeIf { it.isNotEmpty() } ?: store.vkHashes.first(),
                             secondaryVkHash = intent.getStringExtra("secondary_vk_hash")?.takeIf { it.isNotEmpty() } ?: store.secondaryVkHash.first(),
                             workersPerHash = intent.getIntExtra("workers_per_hash", 0).takeIf { it > 0 } ?: store.workersPerHash.first(),
@@ -217,6 +218,7 @@ class TunnelService : Service() {
                     else PeerAddress.ensurePort(basePeer, effectiveServerPort)
                 val params = TunnelParams(
                     peer = peerWithPort,
+                    profileId = store.currentProfileId.first(),
                     vkHashes = store.vkHashes.first(),
                     secondaryVkHash = store.secondaryVkHash.first(),
                     workersPerHash = store.workersPerHash.first(),
@@ -241,7 +243,7 @@ class TunnelService : Service() {
                     diagKey = store.diagKey.first(),
                     diagPorts = diagPortsArg(basePeer, serverDtlsPort, serverDirectPort, serverRawPort)
                 )
-                if (params.peer.isNotEmpty() && params.vkHashes.isNotEmpty()) {
+                if (params.peer.isNotEmpty() && params.connectionPassword.isNotBlank()) {
                     launch(Dispatchers.Main) {
                         startTunnel(params)
                     }

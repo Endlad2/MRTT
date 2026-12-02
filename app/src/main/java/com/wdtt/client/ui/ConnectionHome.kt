@@ -49,6 +49,7 @@ internal fun ConnectionHome(
 ) {
     val context = LocalContext.current
     val peer by settingsStore.peer.collectAsStateWithLifecycle(initialValue = null)
+    val profileId by settingsStore.currentProfileId.collectAsStateWithLifecycle(initialValue = "")
     val running by TunnelManager.running.collectAsStateWithLifecycle()
     val starting by TunnelManager.isConnecting.collectAsStateWithLifecycle()
     val reconnecting by TunnelManager.isReconnecting.collectAsStateWithLifecycle()
@@ -103,7 +104,7 @@ internal fun ConnectionHome(
             style = MaterialTheme.typography.titleLarge,
         )
         TextButton(onClick = openProfiles) { Text(peer.orEmpty().ifBlank { "Выбрать профиль" }) }
-        TextButton(onClick = { showBinding = true }, enabled = !running && !busy) {
+        TextButton(onClick = { showBinding = true }, enabled = !running && !busy && profileId.isNotBlank() && !peer.isNullOrBlank()) {
             Text("Серверная привязка VK / MAX")
         }
         if (running) {
@@ -111,11 +112,11 @@ internal fun ConnectionHome(
             Text(stats, color = colors.onSurfaceVariant)
         }
     }
-    if (showBinding) BindingDialog { showBinding = false }
+    if (showBinding) BindingDialog(profileId, peer.orEmpty()) { showBinding = false }
 }
 
 @Composable
-private fun BindingDialog(onClose: () -> Unit) {
+private fun BindingDialog(profileId: String, peer: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf("vk") }
@@ -123,7 +124,7 @@ private fun BindingDialog(onClose: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val bindings = remember(context) { TurnBindings(context) }
-    var peers by remember(bindings) { mutableStateOf(bindings.peers()) }
+    var linked by remember(bindings, profileId, peer) { mutableStateOf(bindings.hasBinding(profileId, peer)) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Серверная привязка") },
@@ -138,7 +139,7 @@ private fun BindingDialog(onClose: () -> Unit) {
                 TextButton(onClick = { provider = "max" }) {
                     Text(if (provider == "max") "✓ Серверная привязка MAX" else "Серверная привязка MAX")
                 }
-                Text("Импортируйте JSON от владельца сервера. Привязка применяется к адресу и порту из файла.")
+                Text("Импортируйте JSON от владельца сервера для выбранного профиля ($peer). Ранее импортированные по адресу привязки нужно импортировать заново.")
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it.take(4096) },
@@ -147,14 +148,14 @@ private fun BindingDialog(onClose: () -> Unit) {
                     maxLines = 4,
                 )
                 if (message.isNotEmpty()) Text(message)
-                peers.forEach { peer ->
+                if (linked) {
                     TextButton(onClick = {
                         scope.launch {
                             message = withContext(Dispatchers.IO) {
-                                runCatching { bindings.remove(peer) }
+                                runCatching { bindings.remove(profileId, peer) }
                                     .fold({ "Привязка удалена для $peer" }, { "Не удалось удалить привязку" })
                             }
-                            peers = bindings.peers()
+                            linked = bindings.hasBinding(profileId, peer)
                         }
                     }) { Text("Удалить привязку: $peer") }
                 }
@@ -169,10 +170,10 @@ private fun BindingDialog(onClose: () -> Unit) {
                     val selectedProvider = provider
                     scope.launch {
                         message = withContext(Dispatchers.IO) {
-                            runCatching { bindings.save(configText, selectedProvider) }
+                            runCatching { bindings.save(profileId, peer, configText, selectedProvider) }
                                 .fold({ "${it.label} сохранена для ${it.peer}" }, { "Не удалось импортировать конфигурацию выбранного режима" })
                         }
-                        peers = bindings.peers()
+                        linked = bindings.hasBinding(profileId, peer)
                         input = ""
                         saving = false
                     }

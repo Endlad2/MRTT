@@ -41,22 +41,30 @@ internal class TurnBindings(context: Context) {
     private val values = context.applicationContext.getSharedPreferences("server_turn_bindings", Context.MODE_PRIVATE)
     private val secrets = SecureStringStore(context)
 
-    fun forPeer(peer: String): TurnBindingConfig? {
-        val encrypted = values.getString(peer, null) ?: return null
+    fun forProfile(profileId: String, peer: String): TurnBindingConfig? {
+        if (profileId.isBlank()) return null
+        val encrypted = values.getString("profile:$profileId", null)
+        if (encrypted == null) {
+            check(!values.contains(peer)) { "Переимпортируйте прежнюю серверную привязку в этот профиль." }
+            return null
+        }
         val plain = checkNotNull(secrets.decrypt(encrypted)) { "Ключ привязки недоступен. Импортируйте его снова." }
-        return TurnBindingConfig.parse(plain)
+        return TurnBindingConfig.parse(plain).also {
+            check(it.peer == peer) { "Адрес профиля изменился. Импортируйте привязку заново." }
+        }
     }
 
-    fun save(text: String, expectedProvider: String): TurnBindingConfig {
+    fun save(profileId: String, peer: String, text: String, expectedProvider: String): TurnBindingConfig {
         val config = TurnBindingConfig.parse(text)
-        require(config.provider == expectedProvider)
-        check(values.edit().putString(config.peer, secrets.encrypt(text)).commit())
+        require(profileId.isNotBlank() && config.provider == expectedProvider && config.peer == peer)
+        check(values.edit().putString("profile:$profileId", secrets.encrypt(text)).remove(peer).commit())
         return config
     }
 
-    fun remove(peer: String) {
-        check(values.edit().remove(peer).commit())
+    fun remove(profileId: String, peer: String) {
+        check(values.edit().remove("profile:$profileId").remove(peer).commit())
     }
 
-    fun peers(): List<String> = values.all.keys.sorted()
+    fun hasBinding(profileId: String, peer: String): Boolean =
+        values.contains("profile:$profileId") || values.contains(peer)
 }
