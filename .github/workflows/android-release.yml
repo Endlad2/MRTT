@@ -3,12 +3,11 @@ name: Android release
 on:
   push:
     branches: [dev]
-    paths: ['.github/workflows/android-release.yml']
   workflow_dispatch:
 
 concurrency:
   group: android-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
