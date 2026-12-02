@@ -102,8 +102,17 @@ internal class TurnBindings(context: Context) {
                 "В этом профиле нет серверного доступа ${provider.uppercase()}."
             }.also { requirePeer(it, peer) }
         }
-        check(provider == "vk") { "Для MAX нужна серверная привязка из ссылки MRTT." }
-        return null
+        return if (provider == "max") checkNotNull(ownMax(profileId, peer)) { "Привяжите свой аккаунт MAX." } else null
+    }
+
+    fun ownMax(profileId: String, peer: String): TurnBindingConfig? = values.getString("own-max:$profileId", null)?.let {
+        TurnBindingConfig.parse(checkNotNull(secrets.decrypt(it))).takeIf { config -> config.peer == peer }
+    }
+
+    fun saveOwnMax(profileId: String, peer: String, text: String) {
+        val config = TurnBindingConfig.parse(text)
+        require(profileId.isNotBlank() && config.provider == "max" && config.peer == peer)
+        check(values.edit().putString("own-max:$profileId", secrets.encrypt(config.encode())).commit())
     }
 
     suspend fun options(profileId: String, peer: String): ProfileTurnBindings? =

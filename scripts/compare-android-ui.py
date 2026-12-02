@@ -78,13 +78,20 @@ def launch(apk, package):
 
 def exercise(version, apk, package):
     launch(apk, package)
+    capture(version, "home")
+    tap("Настройки", "Быстрые настройки")
+    capture(version, "settings")
+    adb("shell", "input", "keyevent", "4")
+    for tab, screen in (("Логи", "logs"), ("Маршрут", "routing")):
+        tap(tab)
+        capture(version, screen)
     tap("Профили")
     find("Добавить конфиг или подписку")
     capture(version, "profiles")
     tap("Добавить конфиг или подписку")
     find("Добавить профиль")
     capture(version, "profile-import")
-    tap("Отмена")
+    adb("shell", "input", "keyevent", "4")
     tap("Серверы")
     find("Серверов пока нет")
     capture(version, "servers")
@@ -96,12 +103,12 @@ def exercise(version, apk, package):
         find("DNS 2")
         find("Отмена")
         find("Сохранить")
-    tap("Отмена")
+    adb("shell", "input", "keyevent", "4")
     tap("Транспорт")
     capture(version, "transport")
     if version == "dev":
         tap("MAX")
-        find("Для MAX нужна серверная привязка из ссылки MRTT.")
+        find("Привязать MAX")
         tap("VK")
         find("Мой аккаунт VK")
         tap("Серверная привязка")
@@ -156,7 +163,7 @@ for version in ("v1.0", "dev"):
         if frame_file.exists():
             metrics = re.findall(r"^(?:Total frames rendered|Janky frames|95th percentile):.*$", frame_file.read_text(), re.M)
             report.append(f"{version} {metric}: {'; '.join(metrics)}")
-for screen in ("profiles", "profile-import", "servers", "server-form", "transport"):
+for screen in ("home", "settings", "logs", "routing", "profiles", "profile-import", "servers", "server-form", "transport"):
     before = output / f"v1.0-{screen}.png"
     after = output / f"dev-{screen}.png"
     if before.exists() and after.exists():

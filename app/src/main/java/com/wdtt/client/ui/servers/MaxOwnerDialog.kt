@@ -7,49 +7,127 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.wdtt.client.ManagedServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.coroutines.resume
 
 private const val MAX_WEB = "https://web.max.ru"
 private val groupIdPattern = Regex("-?[0-9]{1,63}")
 private val accountIdPattern = Regex("[A-Za-z0-9_-]{1,64}")
 
 @Composable
-internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null, onClose: () -> Unit) {
+internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null,
+    onSaved: suspend (String) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var account by remember { mutableStateOf(existingId ?: "max-owner") }
-    var group by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var view by remember { mutableStateOf<WebView?>(null) }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onClose() },
-        title = { Text("${if (existingId == null) "Привязать" else "Обновить"} MAX · ${server.name.ifBlank { server.ip }}") },
-        text = {
-            Column {
-                if (!opened) {
-                    OutlinedTextField(account, { account = it.take(64) }, enabled = existingId == null, label = { Text("ID аккаунта на VPS") }, singleLine = true)
-                    OutlinedTextField(group, { group = it.take(64) }, label = { Text("ID группы MAX") }, singleLine = true)
-                    Text("Войдите в свой аккаунт. Сессия будет сохранена на VPS по SSH. При первой настройке служба MRTT перезапустится.")
-                } else {
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth().height(360.dp),
-                        factory = { ctx ->
+    val owner = LocalLifecycleOwner.current
+    var status by remember { mutableStateOf("Ожидание входа. Войдите в свой аккаунт MAX.") }
+    var failure by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    var pageReady by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    val currentOnSaved by rememberUpdatedState(onSaved)
+    LaunchedEffect(view, retry) {
+        val browser = view ?: return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (!saved && !failure) {
+                val response = kotlinx.coroutines.withTimeoutOrNull(4000) { suspendCancellableCoroutine<String?> { waiter ->
+                    browser.evaluateJavascript(readMAXSession) { if (waiter.isActive) waiter.resume(it) }
+                } }
+                val session = runCatching { JSONObject(response.orEmpty()) }.getOrNull()
+                if (session != null) {
+                    val token = session.optString("token")
+                    val device = session.optString("device")
+                    val group = maxGroupFromUrl(session.optString("url"))
+                    if (token.length in 32..8192 && token.none(Char::isWhitespace)) {
+                        status = "Вход выполнен. Создайте группу в MAX или откройте существующую."
+                        if (group != null && device.length in 4..128 && device.none(Char::isWhitespace)) {
+                            busy = true
+                            status = "Группа найдена — сохраняем привязку…"
+                            val agent = JSONObject().put("deviceType", "WEB").put("pushDeviceType", "WEBPUSH")
+                                .put("appVersion", "26.10.3").put("deviceName", "Android WebView")
+                                .put("osVersion", android.os.Build.VERSION.RELEASE)
+                            for ((key, field) in listOf("headerUserAgent" to "agent", "locale" to "locale",
+                                "deviceLocale" to "locale", "screen" to "screen", "timezone" to "zone")) {
+                                agent.put(key, session.optString(field))
+                            }
+                            val body = JSONObject().put("transport", "web").put("group_id", group)
+                                .put("token", token).put("device_id", device).put("user_agent", agent).toString().toByteArray()
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    ManagedServerSSH.connect(context, server).use { it.runRoot(providerImportCommand(account), body) }
+                                }
+                                currentOnSaved(account)
+                                saved = true
+                                status = "Токен и группа привязаны. MAX готов к подключению."
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) {
+                                failure = true
+                                status = "Не удалось сохранить привязку. Проверьте SSH и обновите сервер MRTT."
+                            } finally {
+                                body.fill(0)
+                                busy = false
+                            }
+                        }
+                    }
+                }
+                if (!saved && !failure) delay(1500)
+            }
+        }
+    }
+    if (opened) {
+        Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Привязка MAX", style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.Filled.Close, "Закрыть") }
+                    }
+                    Text(status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+                        color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        AndroidView(factory = { ctx ->
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
@@ -57,89 +135,54 @@ internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null, o
                                 settings.allowContentAccess = false
                                 settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                                        val uri = r.url
-                                        val host = uri.host.orEmpty()
-                                        return uri.scheme != "https" || uri.userInfo != null ||
-                                            uri.port !in listOf(-1, 443) ||
-                                            !(host == "web.max.ru" || host == "id.vk.com" || host == "id.vk.ru")
-                                    }
+                                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean = !allowedMAXPage(r.url)
+                                    override fun onPageFinished(v: WebView, url: String) { pageReady = true }
                                 }
-                                loadUrl("$MAX_WEB/$group")
                                 view = this
+                                loadUrl(MAX_WEB)
                             }
-                        },
-                        onReset = null,
-                        onRelease = { it.stopLoading(); it.destroy(); view = null },
-                    )
+                        }, modifier = Modifier.fillMaxSize(), onReset = null, onRelease = { it.stopLoading(); it.destroy(); view = null })
+                        if ((!pageReady && !failure) || busy) CircularProgressIndicator()
+                    }
+                    if (failure) TextButton(onClick = { failure = false; retry++ }) { Text("Повторить") }
+                    if (saved) Button(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("Готово") }
+                }
+            }
+        }
+        return
+    }
+    MrttDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("${if (existingId == null) "Привязать" else "Обновить"} MAX · ${server.name.ifBlank { server.ip }}") },
+        text = {
+            Column {
+                if (!opened) {
+                    if (existingId == null) OutlinedTextField(account, { account = it.take(64) },
+                        label = { Text("ID аккаунта на VPS") }, singleLine = true, shape = MaterialTheme.shapes.small)
+                    Text("Войдите в свой аккаунт. Сессия будет сохранена на VPS по SSH. При первой настройке служба MRTT перезапустится.")
                 }
                 if (message.isNotEmpty()) Text(message)
             }
         },
         confirmButton = {
             TextButton(
-                enabled = !busy && accountIdPattern.matches(account) && groupIdPattern.matches(group),
-                onClick = {
-                    if (!opened) {
-                        opened = true
-                    } else {
-                        val browser = view ?: return@TextButton
-                        val uri = Uri.parse(browser.url.orEmpty())
-                        if (uri.scheme != "https" || uri.host != "web.max.ru" || uri.port !in listOf(-1, 443)) {
-                            message = "Завершите вход и вернитесь к группе в MAX."
-                            return@TextButton
-                        }
-                        busy = true
-                        val accountId = account
-                        val groupId = group
-                        browser.evaluateJavascript(readMAXSession) { response ->
-                            scope.launch {
-                                try {
-                                    val session = JSONObject(response.orEmpty())
-                                    val token = session.getString("token")
-                                    val device = session.getString("device")
-                                    require(token.length in 32..8192 && token.none(Char::isWhitespace) &&
-                                        device.length in 4..128 && device.none(Char::isWhitespace))
-                                    val agent = JSONObject()
-                                        .put("deviceType", "WEB").put("pushDeviceType", "WEBPUSH")
-                                        .put("appVersion", "26.10.3").put("deviceName", "Android WebView")
-                                        .put("osVersion", android.os.Build.VERSION.RELEASE)
-                                        .put("headerUserAgent", session.getString("agent"))
-                                        .put("locale", session.getString("locale"))
-                                        .put("deviceLocale", session.getString("locale"))
-                                        .put("screen", session.getString("screen"))
-                                        .put("timezone", session.getString("zone"))
-                                    val body = JSONObject().put("transport", "web").put("group_id", groupId)
-                                        .put("token", token).put("device_id", device).put("user_agent", agent)
-                                        .toString().toByteArray()
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            ManagedServerSSH.connect(context, server).use { ssh ->
-                                                ssh.runRoot(providerImportCommand(accountId), body)
-                                            }
-                                        }
-                                    } finally {
-                                        body.fill(0)
-                                    }
-                                    opened = false
-                                    message = "Сессия сохранена на VPS: $accountId. Назначьте этот ID в ключе доступа MAX."
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    message = if (e is IllegalArgumentException || e is org.json.JSONException)
-                                        "MAX ещё не предоставил данные сессии. Завершите вход на странице."
-                                    else "Не удалось сохранить сессию. Проверьте SSH и обновите сервер MRTT."
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }
-                    }
-                },
-            ) { Text(if (busy) "Сохранение…" else if (opened) "Сохранить на VPS" else "Открыть MAX") }
+                enabled = accountIdPattern.matches(account), onClick = { opened = true },
+            ) { Text("Открыть MAX") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Закрыть") } },
     )
+}
+
+private fun allowedMAXPage(uri: Uri): Boolean = uri.scheme == "https" && uri.userInfo == null &&
+    uri.port in listOf(-1, 443) && uri.host in listOf("web.max.ru", "id.vk.com", "id.vk.ru")
+
+private fun maxGroupFromUrl(url: String): String? {
+    val uri = Uri.parse(url)
+    if (!allowedMAXPage(uri) || uri.host != "web.max.ru") return null
+    val segments = uri.pathSegments
+    val path = if (segments.firstOrNull() in listOf("chat", "chats", "c")) segments.getOrNull(1) else segments.firstOrNull()
+    return (listOf(path) + listOf("chat_id", "chatId", "chat", "chat_id_str").map { uri.getQueryParameter(it) })
+        .firstOrNull { it != null && groupIdPattern.matches(it) }
 }
 
 internal fun providerImportCommand(id: String): String = """
@@ -186,7 +229,7 @@ private val readMAXSession = """
             if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
         }
         const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}${'$'}/.test(value));
-        return {token: auth.token, device, agent: navigator.userAgent, locale: navigator.language,
+        return {url: location.href, token: auth.token, device, agent: navigator.userAgent, locale: navigator.language,
             screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
             zone: Intl.DateTimeFormat().resolvedOptions().timeZone};
     })()

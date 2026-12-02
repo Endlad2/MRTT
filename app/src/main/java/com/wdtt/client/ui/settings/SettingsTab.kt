@@ -30,6 +30,7 @@ import com.wdtt.client.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -61,6 +62,10 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
     var loginBusy by remember { mutableStateOf(false) }
     var checking by remember(profileId, endpoint) { mutableStateOf(false) }
     var vkSignedIn by remember { mutableStateOf(false) }
+    var maxServer by remember(profileId, endpoint) { mutableStateOf<ManagedServer?>(null) }
+    val ownMax by produceState<TurnBindingConfig?>(null, profileId, endpoint, revision) {
+        value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).ownMax(profileId, endpoint) }.getOrNull() }
+    }
     LaunchedEffect(Unit) {
         vkSignedIn = withContext(Dispatchers.IO) { VkAuthWebViewManager.hasVkSessionCookie() }
     }
@@ -86,7 +91,72 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                     )
                 }
             }
-            if (provider == "vk" && !serverSelected) {
+            ConnectionModeSwitch(
+                options = listOf(ConnectionModeOption("own", "Свой аккаунт"), ConnectionModeOption("server", "Серверная привязка")),
+                selected = if (serverSelected) "server" else "own",
+                enabled = enabled && bindingResult != null,
+                onSelect = { source ->
+                    if (!ready) {
+                        message = "Сначала выберите профиль со ссылкой MRTT."
+                    } else scope.launch {
+                        val changed = withContext(Dispatchers.IO) {
+                            runCatching { TurnBindings(context).selectSource(profileId, endpoint, source == "server") }.getOrDefault(false)
+                        }
+                        if (changed) {
+                            message = ""
+                            revision++
+                        } else message = "Серверный доступ берётся из ссылки MRTT для текущего адреса. Импортируйте её во вкладке «Профили»."
+                    }
+                },
+            )
+            val warning = when {
+                bindingResult?.isFailure == true -> "Не удалось прочитать привязку. Импортируйте ссылку повторно."
+                serverSelected && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
+                binding == null && serverSelected -> "В ссылке нет привязки ${provider.uppercase()}."
+                else -> null
+            }
+            warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (binding != null) {
+                TextButton(enabled = enabled && bindingMatches && !checking, onClick = {
+                    val id = profileId
+                    scope.launch {
+                        checking = true
+                        try {
+                            val profile = withContext(Dispatchers.IO) { profiles.getProfileOnce(id) }
+                            val rtt = profile?.let { PingHelper.measurePing(context, it.copy(peer = endpoint), binding.provider) } ?: -1
+                            message = if (rtt >= 0) "Доступен ($rtt мс)." else "Привязка недоступна."
+                        } finally { checking = false }
+                    }
+                }) { Text("Проверить привязку") }
+            }
+            if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+        }
+
+        if (provider == "max" && !serverSelected) {
+            AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("MAX", style = MaterialTheme.typography.titleMedium)
+                Text(if (ownMax != null) "MAX привязан" else "Войдите в MAX и откройте нужную группу.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(enabled = enabled, onClick = {
+                    scope.launch {
+                        if (!ready) {
+                            message = "Сначала выберите профиль вашего сервера."
+                        } else {
+                            val owner = ServersStore(context).servers.first().firstOrNull {
+                                PeerAddress.host(it.ip).equals(PeerAddress.host(endpoint), true) && it.adminCertPin.isNotBlank()
+                            }
+                            if (owner == null) message = "Для своего аккаунта MAX добавьте и установите этот VPS во вкладке «Серверы»."
+                            else maxServer = owner
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
+                    Text(if (ownMax == null) "Привязать MAX" else "Изменить привязку")
+                }
+            }
+        }
+        if (provider == "vk" && !serverSelected) {
+            AppSectionCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Мой аккаунт VK", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     TextButton(enabled = enabled && !loginBusy, onClick = {
@@ -106,50 +176,6 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                     }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти" else "Вход") }
                 }
             }
-            Text("Аккаунт для подключения", style = MaterialTheme.typography.labelLarge)
-            ConnectionModeSwitch(
-                options = listOf(ConnectionModeOption("own", "Свой аккаунт"), ConnectionModeOption("server", "Серверная привязка")),
-                selected = if (serverSelected) "server" else "own",
-                enabled = enabled && bindingResult != null,
-                onSelect = { source ->
-                    if (!ready) {
-                        message = "Сначала выберите профиль со ссылкой MRTT."
-                    } else scope.launch {
-                        val changed = withContext(Dispatchers.IO) {
-                            runCatching { TurnBindings(context).selectSource(profileId, endpoint, source == "server") }.getOrDefault(false)
-                        }
-                        if (changed) {
-                            message = ""
-                            revision++
-                        } else message = "Серверный доступ берётся из ссылки MRTT для текущего адреса. Импортируйте её во вкладке «Профили»."
-                    }
-                },
-            )
-            Text(when {
-                bindingResult == null -> "Читаем параметры профиля…"
-                bindingResult?.isFailure == true -> "Не удалось прочитать привязку. Импортируйте ссылку повторно."
-                serverSelected && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
-                binding == null && (serverSelected || provider == "max") -> "Для ${provider.uppercase()} нужна серверная привязка из ссылки MRTT."
-                binding == null -> "Свой аккаунт VK. Серверный доступ берётся из ссылки профиля."
-                else -> "Используется ${binding.provider.uppercase()} из ссылки профиля."
-            }, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            bindings?.grants.orEmpty().forEach { grant ->
-                TextButton(enabled = enabled && bindingMatches && !checking, onClick = {
-                    val id = profileId
-                    scope.launch {
-                        checking = true
-                        try {
-                            val profile = withContext(Dispatchers.IO) { profiles.getProfileOnce(id) }
-                            val rtt = profile?.let { PingHelper.measurePing(context, it.copy(peer = endpoint), grant.provider) } ?: -1
-                            message = if (rtt >= 0) "${grant.provider.uppercase()}: доступен ($rtt мс)."
-                            else "${grant.provider.uppercase()}: проверка не прошла. Владелец может обновить привязку на сервере."
-                        } finally { checking = false }
-                    }
-                }) { Text("Проверить и обновить ${grant.provider.uppercase()}") }
-            }
-            if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
 
         AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -167,7 +193,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
             TransportNetworkOptions(store, enabled)
             key(profileId) {
-                WorkerControls(workers, binding?.workers ?: SettingsStore.VK_ACCOUNT_MAX_WORKERS, enabled) { target ->
+                val grant = binding ?: ownMax?.takeIf { provider == "max" && !serverSelected }
+                WorkerControls(workers, grant?.workers ?: SettingsStore.VK_ACCOUNT_MAX_WORKERS, enabled) { target ->
                     val id = profileId
                     scope.launch {
                         profiles.saveProfileWorkers(id, target)
@@ -178,6 +205,14 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
         }
 
+    }
+
+    maxServer?.let { server ->
+        MaxOwnerDialog(server, existingId = "max-${profileId.take(48)}", onSaved = { account ->
+            val profile = requireNotNull(profiles.getProfileOnce(profileId))
+            bindOwnedMaxProfile(context, server, profile, endpoint, account)
+            revision++
+        }, onClose = { maxServer = null })
     }
 
 }

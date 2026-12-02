@@ -24,6 +24,27 @@ import java.util.UUID
 private const val accountCommand = "/usr/local/bin/wdtt-server --provider-accounts-dir /etc/wdtt/max-accounts --provider-key-file /etc/wdtt/max.key"
 private const val bindingPort = 56002
 
+internal suspend fun bindOwnedMaxProfile(context: Context, server: ManagedServer, profile: ConnectionProfile, peer: String, account: String) {
+    require(server.adminCertPin.isNotBlank() && profile.password.isNotBlank())
+    val host = PeerAddress.host(server.ip).removeSurrounding("[", "]")
+    require(PeerAddress.host(peer).removeSurrounding("[", "]").equals(host, true))
+    val address = if (':' in host) "[$host]" else host
+    withContext(Dispatchers.IO) {
+        val keys = ManagedServerSSH.connect(context, server).use { ssh ->
+            val payload = JSONObject().put("accounts", JSONArray(listOf(account))).put("peer", peer)
+                .put("days", 30).put("password", profile.password).toString().toByteArray()
+            try {
+                JSONObject(ssh.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --issue-turn-binding", payload))
+            } finally { payload.fill(0) }
+        }
+        val binding = JSONObject().put("provider", "max").put("peer", peer)
+            .put("url", "https://$address:$bindingPort/api/turn-binding").put("pin", server.adminCertPin)
+            .put("grant", keys.getString("max"))
+        TurnBindings(context).saveOwnMax(profile.id, peer, binding.toString())
+        SettingsStore(context).saveTransportProvider(profile.id, "max")
+    }
+}
+
 @Composable
 internal fun VkOwnerDialog(server: ManagedServer, existingId: String? = null, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -31,9 +52,10 @@ internal fun VkOwnerDialog(server: ManagedServer, existingId: String? = null, on
     var id by remember { mutableStateOf(existingId ?: "vk-owner") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(if (existingId == null) "Привязать VK" else "Обновить VK") }, text = {
+    MrttDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(if (existingId == null) "Привязка VK" else "Обновить VK") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(id, { id = it.take(64) }, enabled = existingId == null, label = { Text("ID аккаунта на VPS") }, singleLine = true)
+            if (existingId == null) OutlinedTextField(id, { id = it.take(64) }, label = { Text("ID аккаунта на VPS") },
+                singleLine = true, shape = MaterialTheme.shapes.small)
             Text("Войдите в нужный VK. Новый ID добавит аккаунт; тот же ID обновит существующую привязку и сохранит ссылки.")
             TextButton(enabled = !busy, onClick = {
                 VkAuthWebViewManager.clearVkAuthCookies()

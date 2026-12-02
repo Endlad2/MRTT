@@ -143,6 +143,9 @@ func (grant bindingGrant) passwordActive() bool {
 	if db == nil {
 		return false
 	}
+	if db.MainPassword != "" && wrapKeyID(db.MainPassword) == grant.PasswordID {
+		return true
+	}
 	for password, entry := range db.Passwords {
 		if wrapKeyID(password) == grant.PasswordID {
 			return entry != nil && !entry.IsDeactivated && !isPasswordExpired(entry)
