@@ -122,7 +122,9 @@ fun ProfilesTab(
     importFileUri: android.net.Uri? = null,
     onImportHandled: () -> Unit = {},
     requestCreateProfile: Boolean = false,
-    onCreateProfileHandled: () -> Unit = {}
+    onCreateProfileHandled: () -> Unit = {},
+    importQrText: String? = null,
+    onQrHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -361,6 +363,16 @@ fun ProfilesTab(
     var pendingDeletes by remember { mutableStateOf(setOf<String>()) }
     var scannedProfile by remember { mutableStateOf<ConnectionProfile?>(null) }
     var scannedMultipleProfiles by remember { mutableStateOf<ParsedSubscription?>(null) }
+    LaunchedEffect(importQrText) {
+        val text = importQrText ?: return@LaunchedEffect
+        val parsed = parseMultipleConfigs(text)
+        when {
+            parsed == null -> Toast.makeText(context, "Неверный формат QR-кода", Toast.LENGTH_LONG).show()
+            parsed.profiles.size == 1 -> scannedProfile = parsed.profiles.first()
+            else -> scannedMultipleProfiles = parsed
+        }
+        onQrHandled()
+    }
     var showFormatsInfoDialog by rememberSaveable { mutableStateOf(false) }
     var deviceStatuses by remember { mutableStateOf<Map<String, ProfileDeviceStatus>>(emptyMap()) }
     var unbindTarget by remember { mutableStateOf<ConnectionProfile?>(null) }

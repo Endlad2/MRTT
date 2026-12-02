@@ -8,7 +8,7 @@
 #  DTLS: порт 56000
 # ==============================================================================
 set -uo pipefail
-trap 'rm -f /tmp/wdtt-admin.token /tmp/wdtt-main.password /tmp/wdtt-bot.token' EXIT
+readonly UPLOAD_DIR="${WDTT_UPLOAD_DIR:-/tmp}"
 
 readonly SCRIPT_VERSION="3.2"
 readonly LOG_FILE="/var/log/wdtt-install.log"
@@ -473,9 +473,8 @@ setup_wdtt_binary() {
     prog 0.60 "Бинарник..."
     echo "📦 Установка wdtt-server..."
 
-    if [ -f /tmp/wdtt-server ]; then
-        chmod +x /tmp/wdtt-server
-        install -m 0755 /tmp/wdtt-server /usr/local/bin/wdtt-server 2>/dev/null || mv /tmp/wdtt-server /usr/local/bin/wdtt-server
+    if [ -f "$UPLOAD_DIR/wdtt-server" ]; then
+        install -m 0755 "$UPLOAD_DIR/wdtt-server" /usr/local/bin/wdtt-server || die "Не удалось установить бинарник"
         echo "✓ wdtt-server установлен"
     elif [ -f /usr/local/bin/wdtt-server ]; then
         echo "✓ wdtt-server уже установлен"
@@ -488,10 +487,9 @@ setup_wdtt_binary() {
 }
 
 setup_admin_tls() {
-    [ -s /tmp/wdtt-admin.token ] || die "Токен защищённой админ-панели не загружен"
-    cp /tmp/wdtt-admin.token "$WDTT_CONFIG_DIR/admin.token"
-    chmod 0600 "$WDTT_CONFIG_DIR/admin.token"
-    rm -f /tmp/wdtt-admin.token
+    [ -s "$UPLOAD_DIR/wdtt-admin.token" ] || die "Токен защищённой админ-панели не загружен"
+    install -m 0600 "$UPLOAD_DIR/wdtt-admin.token" "$WDTT_CONFIG_DIR/admin.token" || die "Не удалось сохранить токен панели"
+    rm -f "$UPLOAD_DIR/wdtt-admin.token"
     if [ ! -s "$WDTT_CONFIG_DIR/admin.crt" ] || [ ! -s "$WDTT_CONFIG_DIR/admin.key" ]; then
         openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 3650 \
             -keyout "$WDTT_CONFIG_DIR/admin.key" \
@@ -506,15 +504,15 @@ setup_admin_tls() {
 }
 
 setup_server_secrets() {
-    [ -s /tmp/wdtt-main.password ] || die "Пароль владельца не загружен"
-    install -m 0600 /tmp/wdtt-main.password "$WDTT_CONFIG_DIR/main.password"
-    rm -f /tmp/wdtt-main.password
-    if [ -s /tmp/wdtt-bot.token ]; then
-        install -m 0600 /tmp/wdtt-bot.token "$WDTT_CONFIG_DIR/bot.token"
+    [ -s "$UPLOAD_DIR/wdtt-main.password" ] || die "Пароль владельца не загружен"
+    install -m 0600 "$UPLOAD_DIR/wdtt-main.password" "$WDTT_CONFIG_DIR/main.password" || die "Не удалось сохранить пароль"
+    rm -f "$UPLOAD_DIR/wdtt-main.password"
+    if [ -s "$UPLOAD_DIR/wdtt-bot.token" ]; then
+        install -m 0600 "$UPLOAD_DIR/wdtt-bot.token" "$WDTT_CONFIG_DIR/bot.token" || die "Не удалось сохранить токен бота"
     else
         rm -f "$WDTT_CONFIG_DIR/bot.token"
     fi
-    rm -f /tmp/wdtt-bot.token
+    rm -f "$UPLOAD_DIR/wdtt-bot.token"
 }
 
 # ─── Systemd-сервис WDTT ─────────────────────────────────────────────────────
@@ -667,6 +665,12 @@ main() {
 
     local action="${1:-install}"
     check_root
+    if [ "$UPLOAD_DIR" != /tmp ] && { [[ ! "$UPLOAD_DIR" =~ ^/tmp/mrtt-deploy\.[a-zA-Z0-9]{8}$ ]] || [ ! -d "$UPLOAD_DIR" ] || [ -L "$UPLOAD_DIR" ]; }; then
+        die "Некорректный временный каталог установки"
+    fi
+    exec 9>/run/lock/wdtt-deploy.lock || die "Не удалось создать блокировку установки"
+    flock -n 9 || die "На этом сервере уже выполняется установка"
+    trap 'rm -f -- "$UPLOAD_DIR/wdtt-admin.token" "$UPLOAD_DIR/wdtt-main.password" "$UPLOAD_DIR/wdtt-bot.token"' EXIT
     validate_port "WDTT_DTLS_PORT" "$DTLS_PORT"
     validate_port "WDTT_WG_PORT" "$WG_PORT"
     validate_port "WDTT_SSH_PORT" "$SSH_PORT"

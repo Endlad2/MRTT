@@ -22,6 +22,8 @@ const (
 	pinnedFlowMax = 4096
 	// pinnedSweepEveryMS — как часто чистить устаревшие потоки.
 	pinnedSweepEveryMS = 5_000
+	pinnedBurstBytes   = 32 * 1024
+	pinnedRefillPerMS  = 128
 )
 
 type udpFlowKey struct {
@@ -32,7 +34,17 @@ type udpFlowKey struct {
 type pinnedFlow struct {
 	worker   *WorkerSlot
 	lastSeen int64
+	backlog  int64
+	bulk     bool
 }
+
+type udpDispatch int
+
+const (
+	udpUndecided udpDispatch = iota
+	udpPinned
+	udpBulk
+)
 
 type flowPinner struct {
 	flows     map[udpFlowKey]*pinnedFlow
@@ -80,13 +92,17 @@ func parseUDPFlowKey(pkt []byte) (udpFlowKey, bool) {
 // send пытается отправить мелкий UDP-пакет через закреплённый за его потоком
 // воркер. false — пакет не мелкий UDP или все подходящие очереди заняты;
 // тогда вызывающий отправляет его обычным путём. Вызывается под d.mu.
-func (p *flowPinner) send(workers []*WorkerSlot, pkt []byte, now int64) bool {
-	if len(pkt) > pinnedUDPMax || len(workers) == 0 {
-		return false
+func (p *flowPinner) send(workers []*WorkerSlot, pkt []byte, now int64) udpDispatch {
+	if len(workers) == 0 {
+		return udpUndecided
 	}
 	key, ok := parseUDPFlowKey(pkt)
 	if !ok {
-		return false
+		return udpUndecided
+	}
+	large := len(pkt) > pinnedUDPMax
+	if large && p.flows[key] == nil {
+		return udpBulk
 	}
 	if p.flows == nil {
 		p.flows = make(map[udpFlowKey]*pinnedFlow)
@@ -96,8 +112,8 @@ func (p *flowPinner) send(workers []*WorkerSlot, pkt []byte, now int64) bool {
 	}
 
 	f := p.flows[key]
-	if f != nil && !containsWorker(workers, f.worker) {
-		f = nil // воркер переподключился — перезакрепим
+	if large && f == nil {
+		return udpBulk
 	}
 	if f == nil {
 		if len(p.flows) >= pinnedFlowMax {
@@ -106,21 +122,38 @@ func (p *flowPinner) send(workers []*WorkerSlot, pkt []byte, now int64) bool {
 				p.flows = make(map[udpFlowKey]*pinnedFlow)
 			}
 		}
-		f = &pinnedFlow{worker: p.leastLoaded(workers)}
+		f = &pinnedFlow{lastSeen: now}
 		p.flows[key] = f
 	}
+	elapsed := now - f.lastSeen
+	f.backlog = max(int64(0), f.backlog-elapsed*pinnedRefillPerMS) + int64(len(pkt))
 	f.lastSeen = now
+	// Leave bulk mode only after the budget has recovered enough for another burst.
+	if f.backlog >= pinnedBurstBytes {
+		f.backlog = pinnedBurstBytes
+		f.bulk = true
+	} else if f.backlog <= pinnedBurstBytes/2 {
+		f.bulk = false
+	}
+	if f.bulk || large {
+		return udpBulk
+	}
 
+	if !containsWorker(workers, f.worker) {
+		f.worker = p.leastLoaded(workers)
+	}
 	if trySendWorker(f.worker, pkt) {
-		return true
+		return udpPinned
 	}
 	// Закреплённый воркер захлебнулся — переезжаем на самый свободный.
 	// Один переезд даёт максимум один переупорядоченный пакет, а не потерю.
 	if alt := p.leastLoaded(workers); alt != f.worker {
 		f.worker = alt
-		return trySendWorker(alt, pkt)
+		if trySendWorker(alt, pkt) {
+			return udpPinned
+		}
 	}
-	return false
+	return udpUndecided
 }
 
 func trySendWorker(w *WorkerSlot, pkt []byte) bool {

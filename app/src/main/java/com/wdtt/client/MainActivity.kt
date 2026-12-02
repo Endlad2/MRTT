@@ -32,14 +32,17 @@ import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.*
@@ -186,7 +189,7 @@ class MainActivity : ComponentActivity() {
             val settingsStore = remember { SettingsStore(this) }
             val themeMode by settingsStore.themeMode.collectAsStateWithLifecycle(initialValue = "system")
             val isDynamicColor by settingsStore.isDynamicColor.collectAsStateWithLifecycle(initialValue = false)
-            val themePalette by settingsStore.themePalette.collectAsStateWithLifecycle(initialValue = "indigo")
+            val themePalette by settingsStore.themePalette.collectAsStateWithLifecycle(initialValue = "mrtt")
             val scope = rememberCoroutineScope()
 
             WDTTTheme(themeMode = themeMode, dynamicColor = isDynamicColor, themePalette = themePalette) {
@@ -261,11 +264,12 @@ private data class NavItem(
 )
 
 private val navItems = listOf(
-    NavItem(0, "Туннель", Icons.Filled.VpnKey, Icons.Outlined.VpnKey),
+    NavItem(0, "Подкл.", Icons.Filled.PowerSettingsNew, Icons.Outlined.PowerSettingsNew),
+    NavItem(2, "Профили", Icons.Filled.Person, Icons.Outlined.Person),
+    NavItem(5, "Транспорт", Icons.Filled.VpnKey, Icons.Outlined.VpnKey),
     NavItem(1, "Серверы", Icons.Filled.Cloud, Icons.Outlined.Cloud),
-    NavItem(2, "Профили", Icons.Filled.FolderOpen, Icons.Outlined.Folder),
-    NavItem(3, "Обход", Icons.Filled.FilterList, Icons.Outlined.FilterList),
     NavItem(4, "Логи", Icons.Filled.Terminal, Icons.Outlined.Terminal),
+    NavItem(3, "Маршрут", Icons.Filled.FilterList, Icons.Outlined.FilterList),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -276,7 +280,7 @@ fun MainScreen(
     onThemeChange: (String) -> Unit = {},
     isDynamicColor: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
-    currentPalette: String = "indigo",
+    currentPalette: String = "mrtt",
     onPaletteChange: (String) -> Unit = {}
 ) {
     val unreadErrors by TunnelManager.unreadErrorCount.collectAsStateWithLifecycle()
@@ -326,7 +330,7 @@ fun MainScreen(
 
     LaunchedEffect(openAppSettingsRequest) {
         if (openAppSettingsRequest > 0L) {
-            selectedTab = 0
+            selectedTab = 5
         }
     }
 
@@ -338,6 +342,7 @@ fun MainScreen(
     }
 
     var requestCreateProfile by remember { mutableStateOf(false) }
+    var pendingQrText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val supportShownFor = settingsStore.supportNoticeShownVersionCode.first()
@@ -402,7 +407,9 @@ fun MainScreen(
     }
 
     LaunchedEffect(updateCheckIntervalHours, includeBetaUpdates) {
-        if (updateCheckIntervalHours == UPDATE_CHECK_NEVER) return@LaunchedEffect
+        if (BuildConfig.APPLICATION_ID == "app.mrtt.preview" || updateCheckIntervalHours == UPDATE_CHECK_NEVER) {
+            return@LaunchedEffect
+        }
 
         val intervalMillis = updateIntervalHoursToMillis(updateCheckIntervalHours)
             ?: updateIntervalHoursToMillis(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
@@ -455,8 +462,44 @@ fun MainScreen(
         AppBackdrop(modifier = Modifier.matchParentSize())
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+            contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
             containerColor = Color.Transparent,
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("MRTT", fontWeight = FontWeight.Bold, fontSize = 25.sp)
+                        Text(currentVersion, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = {
+                        selectedTab = 2
+                        requestCreateProfile = true
+                    }) {
+                        Icon(Icons.Filled.ImportExport, contentDescription = "Импорт конфигурации")
+                    }
+                    IconButton(onClick = {
+                        val activity = MainActivity.currentActivity
+                        if (activity != null) {
+                            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(activity)
+                                .startScan()
+                                .addOnSuccessListener { barcode ->
+                                    pendingQrText = barcode.rawValue
+                                    selectedTab = 2
+                                }
+                                .addOnFailureListener {
+                                    Toast.makeText(context, "Не удалось открыть сканер QR", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    }) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код")
+                    }
+                    IconButton(onClick = { TunnelManager.requestOpenAppSettings() }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Настройки")
+                    }
+                }
+            },
         ) { padding ->
             Box(
                 modifier = Modifier
@@ -513,7 +556,12 @@ fun MainScreen(
                     label = "tab_content"
                 ) { tab ->
                     when (tab) {
-                        0 -> SettingsTab(
+                        0 -> ConnectionHome(
+                            settingsStore = settingsStore,
+                            openProfiles = { selectedTab = 2 },
+                            onConnectRequested = { pendingSwitchToLogs = true },
+                        )
+                        5 -> SettingsTab(
                             themeMode = themeMode,
                             onThemeChange = onThemeChange,
                             isDynamicColor = isDynamicColor,
@@ -529,7 +577,9 @@ fun MainScreen(
                             importFileUri = MainActivity.pendingFileUri.value,
                             onImportHandled = { MainActivity.pendingFileUri.value = null },
                             requestCreateProfile = requestCreateProfile,
-                            onCreateProfileHandled = { requestCreateProfile = false }
+                            onCreateProfileHandled = { requestCreateProfile = false },
+                            importQrText = pendingQrText,
+                            onQrHandled = { pendingQrText = null },
                         )
                         3 -> ExceptionsTab()
                         4 -> LogsTab()
@@ -709,8 +759,8 @@ private fun ProxyNavigationBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.22f
-    val selectedColor = colors.primary
-    val unselectedColor = colors.onSurfaceVariant.copy(alpha = 0.55f)
+    val selectedColor = colors.onPrimary
+    val unselectedColor = colors.onSurfaceVariant
     val shellColor = if (isDark) {
         colors.surface.copy(alpha = 0.78f)
     } else {
@@ -721,11 +771,7 @@ private fun ProxyNavigationBar(
     } else {
         colors.outline.copy(alpha = 0.16f)
     }
-    val indicatorColor = if (isDark) {
-        colors.primary.copy(alpha = 0.18f)
-    } else {
-        lerp(colors.primaryContainer, colors.surface, 0.18f).copy(alpha = 0.94f)
-    }
+    val indicatorColor = colors.primary
     val indicatorIndex = remember { Animatable(0f) }
     val selectedVisualIndex = navItems.indexOfFirst { it.id == selectedTab }.coerceAtLeast(0)
     val dragVisualIndex = indicatorIndex.value
@@ -803,7 +849,7 @@ private fun ProxyNavigationBar(
                             Box(contentAlignment = Alignment.TopEnd) {
                                 Icon(
                                     // Плоские outlined-иконки; активная вкладка — через цветной контейнер.
-                                    imageVector = item.unselectedIcon,
+                                    imageVector = if (item.id == selectedTab) item.selectedIcon else item.unselectedIcon,
                                     contentDescription = item.label,
                                     modifier = Modifier.size(22.dp),
                                     tint = iconColor
@@ -826,7 +872,7 @@ private fun ProxyNavigationBar(
                                     letterSpacing = 0.1.sp
                                 ),
                                 fontWeight = if (emphasis > 0.55f) FontWeight.SemiBold else FontWeight.Normal,
-                                color = iconColor.copy(alpha = if (emphasis > 0.4f) 1f else 0.5f),
+                                color = iconColor,
                                 maxLines = 1
                             )
                         }

@@ -916,6 +916,7 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
                         try {
                             DeployManager.startDeploy()
                             performUninstall(
+                                context = context,
                                 host = ip,
                                 user = effectiveLogin,
                                 port = sshPort.toIntOrNull() ?: 22,
@@ -1247,11 +1248,11 @@ private class SSHClient(private val session: Session, private val pass: String) 
     }
 }
 
-private fun createSSHSession(host: String, user: String, port: Int, auth: SshAuth): Session {
+private fun createSSHSession(context: Context, host: String, user: String, port: Int, auth: SshAuth): Session {
     val authMode = if (auth.usesKey) "SSH-ключ" else "пароль"
     TunnelManager.addDeployLog("SSH $user@$host:$port ($authMode)…")
     try {
-        val jsch = JSch()
+        val jsch = JSch().apply { hostKeyRepository = com.wdtt.client.DeployHostKeys(context) }
         if (auth.usesKey) {
             val keyBytes = auth.privateKey.toByteArray(Charsets.UTF_8)
             val passphraseBytes = auth.keyPassphrase.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
@@ -1262,7 +1263,7 @@ private fun createSSHSession(host: String, user: String, port: Int, auth: SshAut
             session.setPassword(auth.password)
         }
         session.setConfig(Properties().apply {
-            put("StrictHostKeyChecking", "no")
+            put("StrictHostKeyChecking", "yes")
             put("ServerAliveInterval", "10")
             put("ServerAliveCountMax", "6")
             put("ConnectTimeout", "15000")
@@ -1326,56 +1327,63 @@ private suspend fun performDeploy(
     onProgress: (Float, String) -> Unit
 ): DeployResult = withContext(Dispatchers.IO) {
     var session: Session? = null
-    val adminTokenFile = File(context.cacheDir, "wdtt-admin.token")
-    val mainPasswordFile = File(context.cacheDir, "wdtt-main.password")
-    val botTokenFile = File(context.cacheDir, "wdtt-bot.token")
+    val staging = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "mrtt-deploy-").toFile()
+    var remoteStaging: String? = null
+    var status = ""
     try {
         onProgress(0.02f, "Подключение...")
-        session = createSSHSession(host, user, port, sshAuth)
+        session = createSSHSession(context, host, user, port, sshAuth)
         DeployManager.activeSession = session
         val ssh = SSHClient(session, sshAuth.sudoPassword)
 
         onProgress(0.05f, "Подготовка файлов...")
+        val serverArch = when (val machine = ssh.exec("uname -m", timeout = 15_000).trim()) {
+            "x86_64", "amd64" -> "amd64"
+            "aarch64", "arm64" -> "arm64"
+            "armv7l", "armv7" -> "armv7"
+            else -> throw IllegalStateException("Нет сборки сервера для архитектуры: ${machine.take(64)}")
+        }
         val dnsServers = "${if(dns1.isNotBlank()) dns1 else "1.1.1.1"}${if(dns2.isNotBlank()) ",$dns2" else ""}"
 
-        val scriptFile = File(context.cacheDir, "deploy.sh")
-        val serverFile = File(context.cacheDir, "server")
+        val scriptFile = File(staging, "deploy.sh")
+        val serverFile = File(staging, "wdtt-server")
+        val adminTokenFile = File(staging, "wdtt-admin.token")
+        val mainPasswordFile = File(staging, "wdtt-main.password")
+        val botTokenFile = File(staging, "wdtt-bot.token")
         try {
             context.assets.open("deploy.sh").use { inp -> FileOutputStream(scriptFile).use { out -> inp.copyTo(out) } }
-            context.assets.open("server").use { inp -> FileOutputStream(serverFile).use { out -> inp.copyTo(out) } }
+            context.assets.open("server-linux-$serverArch").use { inp -> FileOutputStream(serverFile).use { out -> inp.copyTo(out) } }
             FileOutputStream(adminTokenFile).use { it.write(adminApiToken.toByteArray(Charsets.UTF_8)) }
             FileOutputStream(mainPasswordFile).use { it.write(mainPass.toByteArray(Charsets.UTF_8)) }
             FileOutputStream(botTokenFile).use { it.write(botToken.toByteArray(Charsets.UTF_8)) }
         } catch (e: Exception) {
             DeployManager.writeError("Assets extraction failed: ${e.message}")
-            DeployManager.stopDeploy("Ошибка: файлы не найдены в assets")
+            status = "Ошибка: файлы не найдены в assets"
             return@withContext DeployResult(false)
         }
         if (isUnsafeLegacyServerAsset(serverFile)) {
             scriptFile.delete()
             serverFile.delete()
             DeployManager.writeError("Unsafe legacy server asset: найдено wg0 или /etc/wireguard. Нужна пересборка server под wdtt0 и /etc/wdtt.")
-            DeployManager.stopDeploy("Нужна пересборка server asset")
+            status = "Нужна пересборка server asset"
             return@withContext DeployResult(false)
         }
 
         onProgress(0.06f, "Загрузка на сервер...")
-        ssh.upload(scriptFile, "/tmp/deploy.sh")
-        ssh.upload(serverFile, "/tmp/wdtt-server")
-        ssh.upload(adminTokenFile, "/tmp/wdtt-admin.token")
-        ssh.upload(mainPasswordFile, "/tmp/wdtt-main.password")
-        ssh.upload(botTokenFile, "/tmp/wdtt-bot.token")
-        scriptFile.delete()
-        serverFile.delete()
-        adminTokenFile.delete()
-        mainPasswordFile.delete()
-        botTokenFile.delete()
+        val remoteDir = ssh.exec("mktemp -d /tmp/mrtt-deploy.XXXXXXXX", timeout = 15_000).trim()
+        check(remoteDir.matches(Regex("/tmp/mrtt-deploy\\.[a-zA-Z0-9]{8}"))) {
+            "Не удалось создать защищённый каталог на сервере"
+        }
+        remoteStaging = remoteDir
+        for (file in listOf(scriptFile, serverFile, adminTokenFile, mainPasswordFile, botTokenFile)) {
+            ssh.upload(file, "$remoteDir/${file.name}")
+        }
 
         onProgress(0.08f, "Установка...")
         val directPortEnv = if (directPort != null) "WDTT_DIRECT_PORT=$directPort " else ""
         val rawPortEnv = if (rawPort != null) "WDTT_RAW_PORT=$rawPort " else ""
         val output = ssh.exec(
-            rootCommand("chmod 600 /tmp/wdtt-admin.token /tmp/wdtt-main.password /tmp/wdtt-bot.token && env WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port ${directPortEnv}${rawPortEnv}bash /tmp/deploy.sh"),
+            rootCommand("env WDTT_UPLOAD_DIR=$remoteDir WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port ${directPortEnv}${rawPortEnv}bash $remoteDir/deploy.sh"),
             timeout = CMD_TIMEOUT
         )
         val certPin = Regex("WDTT_ADMIN_PIN\\|(sha256/[A-Za-z0-9+/=]+)")
@@ -1385,37 +1393,44 @@ private suspend fun performDeploy(
             .orEmpty()
 
         if (output.contains("WDTT_DEPLOY_OK") && certPin.isNotBlank()) {
-            DeployManager.stopDeploy("success")
+            status = "success"
             TunnelManager.addDeploySuccessLog("Деплой успешно завершен. Сервис активен.")
             return@withContext DeployResult(true, adminApiToken, certPin)
         } else if (output.contains("CreateTUN") && output.contains("operation not permitted")) {
             DeployManager.writeError("Server cannot create TUN: operation not permitted")
-            DeployManager.stopDeploy("Сервер не смог создать TUN-интерфейс")
+            status = "Сервер не смог создать TUN-интерфейс"
             return@withContext DeployResult(false)
         } else if (output.contains("error:")) {
             DeployManager.writeError("Deploy script output contains error")
-            DeployManager.stopDeploy("Ошибка выполнения скрипта (см. errors.log)")
+            status = "Ошибка выполнения скрипта (см. errors.log)"
             return@withContext DeployResult(false)
         } else if (certPin.isBlank()) {
             DeployManager.writeError("Admin TLS pin not found in deploy output")
-            DeployManager.stopDeploy("Ошибка настройки защищённой админ-панели")
+            status = "Ошибка настройки защищённой админ-панели"
             return@withContext DeployResult(false)
         } else {
             DeployManager.writeError("WDTT service did not become active")
-            DeployManager.stopDeploy("Сервис WDTT не запустился")
+            status = "Сервис WDTT не запустился"
             return@withContext DeployResult(false)
         }
 
     } catch (e: Exception) {
         DeployManager.writeError("Deploy critical: ${e.message}\n${e.stackTraceToString().take(500)}")
-        DeployManager.stopDeploy("Ошибка: ${e.message?.take(100)}")
+        status = "Ошибка: ${e.message?.take(100)}"
         return@withContext DeployResult(false)
     } finally {
-        adminTokenFile.delete()
-        mainPasswordFile.delete()
-        botTokenFile.delete()
+        staging.deleteRecursively()
+        val connected = session
+        val remoteDir = remoteStaging
+        if (connected != null && connected.isConnected && remoteDir != null) {
+            SSHClient(connected, sshAuth.sudoPassword).exec(
+                "rm -f -- $remoteDir/deploy.sh $remoteDir/wdtt-server $remoteDir/wdtt-admin.token $remoteDir/wdtt-main.password $remoteDir/wdtt-bot.token && rmdir -- $remoteDir",
+                timeout = 5_000,
+            )
+        }
         try { session?.disconnect() } catch (_: Exception) {}
         DeployManager.activeSession = null
+        DeployManager.stopDeploy(status)
     }
 }
 
@@ -1496,6 +1511,7 @@ internal suspend fun performMultiDeploy(
 // ==================== Uninstall ====================
 
 private suspend fun performUninstall(
+    context: Context,
     host: String, user: String, port: Int,
     sshAuth: SshAuth,
     dtlsPort: Int, wgPort: Int,
@@ -1504,7 +1520,7 @@ private suspend fun performUninstall(
     var session: Session? = null
     try {
         onProgress(0.05f, "Подключение...")
-        session = createSSHSession(host, user, port, sshAuth)
+        session = createSSHSession(context, host, user, port, sshAuth)
         DeployManager.activeSession = session
         val ssh = SSHClient(session, sshAuth.sudoPassword)
 

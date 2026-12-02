@@ -96,8 +96,8 @@ type Dispatcher struct {
 	workers       []*WorkerSlot
 	rrIndex       int
 	rrCount       int   // сколько пакетов отправлено в текущий worker в рамках текущего chunk'а
-	lastPktTime   int64 // unix millis последнего пакета — для сброса chunk'а после паузы
-	chunkStartTs  int64 // unix millis начала текущего chunk'а — для maxDwellMS
+	lastPktTime   int64 // монотонное время последнего пакета, мс
+	chunkStartTs  int64 // монотонное время начала текущего chunk'а, мс
 	ReturnCh      chan []byte
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -212,6 +212,7 @@ func (d *Dispatcher) Unregister(slot *WorkerSlot) {
 //   - ACK не застревают за большими chunk'ами данных на медленном relay
 //   - Нет блокировки, нет буферизации сверх необходимого
 func (d *Dispatcher) readLoop() {
+	started := time.Now()
 	defer d.wg.Done()
 
 	select {
@@ -285,7 +286,7 @@ func (d *Dispatcher) readLoop() {
 			continue
 		}
 
-		now := time.Now().UnixMilli()
+		now := time.Since(started).Milliseconds() + 1
 		lastTime := d.lastPktTime
 		d.lastPktTime = now
 		if lastTime > 0 && now-lastTime > 10 {
@@ -298,16 +299,20 @@ func (d *Dispatcher) readLoop() {
 
 		// rawtun: мелкий UDP (игры, голос, DNS) держим на одном воркере,
 		// чтобы пакеты одного потока не перемешивались между relay.
-		if d.tunFile != nil && d.pinner.send(d.workers, pkt, now) {
-			atomic.AddUint64(&d.tunSentCount, 1)
-			d.mu.Unlock()
-			continue
+		dispatch := udpUndecided
+		if d.tunFile != nil {
+			dispatch = d.pinner.send(d.workers, pkt, now)
+			if dispatch == udpPinned {
+				atomic.AddUint64(&d.tunSentCount, 1)
+				d.mu.Unlock()
+				continue
+			}
 		}
 
 		// Маленькие пакеты (вероятно ACK) — отдельный приоритетный канал с
 		// фолбэком на любой другой worker, чтобы не застревать за большим
 		// chunk'ом данных на текущем relay.
-		if pktSize <= prioThreshold {
+		if pktSize <= prioThreshold && dispatch != udpBulk {
 			idx := d.rrIndex % nw
 			sentPrio := false
 			select {

@@ -92,7 +92,7 @@ func TestFlowPinnerKeepsFlowOnOneWorker(t *testing.T) {
 	var p flowPinner
 	game := ipv4Packet(17, ipA, ipB, 40000, 27015, 120)
 
-	if !p.send(ws, game, 1) {
+	if p.send(ws, game, 1) != udpPinned {
 		t.Fatal("small UDP must be pinned")
 	}
 	first := workerHolding(ws)
@@ -101,7 +101,7 @@ func TestFlowPinnerKeepsFlowOnOneWorker(t *testing.T) {
 	}
 	for i := 0; i < 20; i++ {
 		drain(ws)
-		if !p.send(ws, game, int64(2+i)) {
+		if p.send(ws, game, int64(2+i)) != udpPinned {
 			t.Fatal("send failed")
 		}
 		if got := workerHolding(ws); got != first {
@@ -116,7 +116,7 @@ func TestFlowPinnerSpreadsNewFlows(t *testing.T) {
 	used := map[int]bool{}
 	for port := uint16(1); port <= 4; port++ {
 		drain(ws)
-		if !p.send(ws, ipv4Packet(17, ipA, ipB, port, 9999, 100), 1) {
+		if p.send(ws, ipv4Packet(17, ipA, ipB, port, 9999, 100), 1) != udpPinned {
 			t.Fatal("send failed")
 		}
 		used[workerHolding(ws).ID] = true
@@ -129,13 +129,13 @@ func TestFlowPinnerSpreadsNewFlows(t *testing.T) {
 func TestFlowPinnerSkipsLargeAndTCP(t *testing.T) {
 	ws := newTestWorkers(2)
 	var p flowPinner
-	if p.send(ws, ipv4Packet(17, ipA, ipB, 1, 443, pinnedUDPMax+1), 1) {
+	if p.send(ws, ipv4Packet(17, ipA, ipB, 1, 443, pinnedUDPMax+1), 1) != udpBulk {
 		t.Fatal("large UDP (bulk/QUIC) must use chunk dispatch")
 	}
-	if p.send(ws, ipv4Packet(6, ipA, ipB, 1, 443, 100), 1) {
+	if p.send(ws, ipv4Packet(6, ipA, ipB, 1, 443, 100), 1) != udpUndecided {
 		t.Fatal("TCP must use chunk dispatch")
 	}
-	if p.send(nil, ipv4Packet(17, ipA, ipB, 1, 53, 60), 1) {
+	if p.send(nil, ipv4Packet(17, ipA, ipB, 1, 53, 60), 1) != udpUndecided {
 		t.Fatal("no workers")
 	}
 }
@@ -154,7 +154,7 @@ func TestFlowPinnerRepinsWhenWorkerGone(t *testing.T) {
 			rest = append(rest, w)
 		}
 	}
-	if !p.send(rest, pkt, 2) {
+	if p.send(rest, pkt, 2) != udpPinned {
 		t.Fatal("send after worker removal failed")
 	}
 	if got := workerHolding(rest); got == nil {
@@ -177,7 +177,7 @@ func TestFlowPinnerMovesOffOverloadedWorker(t *testing.T) {
 	for len(pinned.SendCh) < cap(pinned.SendCh) {
 		pinned.SendCh <- pkt
 	}
-	if !p.send(ws, pkt, 2) {
+	if p.send(ws, pkt, 2) != udpPinned {
 		t.Fatal("must move to the free worker instead of dropping")
 	}
 	other := ws[0]
@@ -196,5 +196,27 @@ func TestFlowPinnerForgetsIdleFlows(t *testing.T) {
 	p.send(ws, ipv4Packet(17, ipA, ipB, 2, 53, 80), pinnedFlowIdleMS+pinnedSweepEveryMS+1)
 	if len(p.flows) != 1 {
 		t.Fatalf("idle flow not swept: %d flows", len(p.flows))
+	}
+}
+
+func TestFlowPinnerStripesSustainedSmallPacketsAndRepinsAfterQuiet(t *testing.T) {
+	ws := newTestWorkers(2)
+	var p flowPinner
+	voice := ipv4Packet(17, ipA, ipB, 1, 5000, 100)
+	bulk := ipv4Packet(17, ipA, ipB, 2, 5000, 100)
+	for i := 0; i < pinnedBurstBytes/len(bulk); i++ {
+		if p.send(ws, bulk, 1) != udpPinned {
+			t.Fatal("expected low-latency path within burst allowance")
+		}
+		drain(ws)
+	}
+	if got := p.send(ws, bulk, 1); got != udpBulk {
+		t.Fatalf("sustained small UDP: got %v, want chunk dispatch", got)
+	}
+	if p.send(ws, voice, 1) != udpPinned {
+		t.Fatal("one busy flow must not penalize another flow")
+	}
+	if p.send(ws, bulk, 300) != udpPinned {
+		t.Fatal("flow should regain affinity once the backlog drains")
 	}
 }

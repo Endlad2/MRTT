@@ -189,8 +189,44 @@ private val ForestDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF48454E),
 )
 
+private val MrttDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFD2D4D7),
+    onPrimary = Color(0xFF151619),
+    primaryContainer = Color(0xFF34363B),
+    onPrimaryContainer = Color(0xFFF0F1F2),
+    secondary = Color(0xFFD2D4D7),
+    secondaryContainer = Color(0xFF2A2B30),
+    onSecondaryContainer = Color(0xFFE7E8EA),
+    background = Color(0xFF0B0B0B),
+    onBackground = Color(0xFFEFF0F1),
+    surface = Color(0xFF141416),
+    onSurface = Color(0xFFF0F1F2),
+    surfaceVariant = Color(0xFF24262A),
+    onSurfaceVariant = Color(0xFFB7B9BE),
+    outline = Color(0xFF74767A),
+    outlineVariant = Color(0xFF2A2B30),
+    surfaceTint = Color(0xFFD2D4D7),
+)
+
+private val MrttLightColorScheme = lightColorScheme(
+    primary = Color(0xFF31343A),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDEE0E4),
+    onPrimaryContainer = Color(0xFF151619),
+    background = Color(0xFFF5F5F6),
+    onBackground = Color(0xFF151619),
+    surface = Color.White,
+    onSurface = Color(0xFF151619),
+    surfaceVariant = Color(0xFFE7E8EA),
+    onSurfaceVariant = Color(0xFF4A4D54),
+    outline = Color(0xFF777980),
+    outlineVariant = Color(0xFFCBCDD1),
+    surfaceTint = Color(0xFF31343A),
+)
+
 private fun getAppColorScheme(palette: String, isDark: Boolean): androidx.compose.material3.ColorScheme {
     return when (palette) {
+        "mrtt" -> if (isDark) MrttDarkColorScheme else MrttLightColorScheme
         "espresso" -> if (isDark) DarkColorScheme else LightColorScheme
         "forest" -> if (isDark) ForestDarkColorScheme else ForestLightColorScheme
         else -> if (isDark) IndigoDarkColorScheme else IndigoLightColorScheme

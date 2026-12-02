@@ -12,9 +12,6 @@ local.properties
 app/build/
 app/release/
 
-# ===== Go =====
-go.sum
-
 # ===== Native Libraries (compiled) =====
 *.so
 *.dll
@@ -24,6 +21,7 @@ app/src/main/jniLibs/
 
 # ===== Server binary =====
 app/src/main/assets/server
+app/src/main/assets/server-linux-*
 
 # ===== Keystore / Secrets =====
 *.keystore

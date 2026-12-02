@@ -106,6 +106,7 @@ object TunnelManager {
     val lastFatalError = MutableStateFlow<String?>(null)
     val config = MutableStateFlow<String?>(null)
     val stats = MutableStateFlow("Ожидание данных...")
+    internal val trafficRates = MutableStateFlow<List<Pair<Long, Long>>>(emptyList())
     val activeWorkers = MutableStateFlow(0)
     val isReconnecting = MutableStateFlow(false)
     val connectionPipeline = MutableStateFlow(ConnectionPipelineState())
@@ -313,6 +314,7 @@ object TunnelManager {
             connectingStartedAtMs = System.currentTimeMillis()
             isConnecting.value = true
             stats.value = "Подключение…"
+            trafficRates.value = emptyList()
             
             detailedLogsJob?.cancel()
             detailedLogsJob = scope.launch {
@@ -934,8 +936,15 @@ object TunnelManager {
 
                     // 1. Статистика (Обновляемая строка)
                     if (lineTrim.contains("[СТАТИСТИКА]")) {
-                        val msg = lineTrim.substringAfter("[СТАТИСТИКА]").trim()
+                        val payload = lineTrim.substringAfter("[СТАТИСТИКА]").trim()
+                        val msg = payload.substringBefore(" | rate=")
                         stats.value = msg
+                        val rate = payload.substringAfter(" | rate=", "").split(',', limit = 2)
+                        val down = rate.getOrNull(0)?.toLongOrNull()
+                        val up = rate.getOrNull(1)?.toLongOrNull()
+                        if (down != null && down >= 0L && up != null && up >= 0L) {
+                            trafficRates.value = trafficRates.value.takeLast(39) + (down to up)
+                        }
                         lastStatsReceivedAtMs = now
 
                         val match = Regex("Активных:\\s*(\\d+)").find(msg)

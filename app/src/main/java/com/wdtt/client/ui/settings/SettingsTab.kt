@@ -837,6 +837,7 @@ fun SettingsTabContent(
                                     PaletteCircleOption("indigo", 0xFF5B588D, currentPalette, onPaletteChange)
                                     PaletteCircleOption("forest", 0xFF5F5D68, currentPalette, onPaletteChange)
                                     PaletteCircleOption("espresso", 0xFF6D4C41, currentPalette, onPaletteChange)
+                                    PaletteCircleOption("mrtt", 0xFF31343A, currentPalette, onPaletteChange)
                                 }
                             }
                         }

@@ -19,11 +19,11 @@ android {
     compileSdk = 35
     
     defaultConfig {
-        applicationId = "net.qwdtt.client"
+        applicationId = "app.mrtt.preview"
         minSdk = 28
         targetSdk = 35
         versionCode = 43
-        versionName = "1.4.5"
+        versionName = "1.0-rewrite-preview"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -135,7 +135,7 @@ tasks.register<Exec>("buildNativeLibs") {
     group = "build"
     description = "Build Go client binaries for Android ABIs and copy them into app/src/main/jniLibs"
     workingDir = rootDir
-    commandLine("bash", rootDir.resolve("scripts/build-native-libs.sh").absolutePath)
+    commandLine("bash", "scripts/build-native-libs.sh")
     environment(
         "TARGET_ABIS",
         providers.gradleProperty("targetAbis").orNull?.replace(',', ' ')
@@ -143,26 +143,22 @@ tasks.register<Exec>("buildNativeLibs") {
     )
 }
 
-tasks.register<Exec>("buildServerAsset") {
-    group = "build"
-    description = "Build Linux server binary and copy it into app assets"
-    workingDir = rootDir
-    environment("GOOS", "linux")
-    environment("GOARCH", "amd64")
-    environment("CGO_ENABLED", "0")
-    commandLine(
-        "go",
-        "build",
-        "-trimpath",
-        "-o",
-        rootDir.resolve("app/src/main/assets/server").absolutePath,
-        "./server",
-    )
+val linuxServerTasks = listOf("amd64", "arm64", "arm").map { arch ->
+    val asset = if (arch == "arm") "server-linux-armv7" else "server-linux-$arch"
+    tasks.register<Exec>("buildServerAsset_$arch") {
+        workingDir = rootDir
+        environment("GOOS", "linux")
+        environment("GOARCH", arch)
+        environment("CGO_ENABLED", "0")
+        if (arch == "arm") environment("GOARM", "7")
+        commandLine("go", "build", "-mod=readonly", "-trimpath", "-o",
+            rootDir.resolve("app/src/main/assets/$asset").absolutePath, "./server")
+    }
 }
 
 tasks.named("preBuild").configure {
     dependsOn("buildNativeLibs")
-    dependsOn("buildServerAsset")
+    dependsOn(linuxServerTasks)
 }
 
 dependencies {

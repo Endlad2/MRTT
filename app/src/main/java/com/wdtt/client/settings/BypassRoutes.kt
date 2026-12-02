@@ -86,7 +86,7 @@ object BypassRoutes {
                 android.net.Uri.parse(s).host?.trim().orEmpty()
             }.getOrDefault("")
             if (s.isEmpty()) return raw.trim()
-        } else if ('/' in s) {
+        } else if ('/' in s && parseCidr(s) == null) {
             s = s.substringBefore('/').trim()
         }
         return s.trim().trimEnd('.')
