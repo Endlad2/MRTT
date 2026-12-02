@@ -32,11 +32,12 @@ jobs:
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           (yes || true) | "$sdkmanager" --licenses >/dev/null
-          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Build candidate and fetch released baseline
         run: |
-          ./gradlew :app:assembleDebug -PtargetAbis=x86_64 --no-daemon
+          ./gradlew :app:assembleRelease -PmrttPreviewSigning=true -PtargetAbis=x86_64 --no-daemon
           mkdir -p ui-comparison
           curl --retry 3 -fsSL https://github.com/ttrroyy/MRTT/releases/download/v1.0/MRTT-x86_64.apk -o "$RUNNER_TEMP/MRTT-v1.0.apk"
           echo "8577eca7cb0216c2937a9e35a7778e49e3237073cf6f271dc2fab16855cfa7b1  $RUNNER_TEMP/MRTT-v1.0.apk" | sha256sum --check
@@ -51,7 +52,7 @@ jobs:
           adb shell input keyevent 82
           python -m venv "$RUNNER_TEMP/ui-python"
           "$RUNNER_TEMP/ui-python/bin/pip" -q install Pillow==11.3.0
-          "$RUNNER_TEMP/ui-python/bin/python" scripts/compare-android-ui.py "$RUNNER_TEMP/MRTT-v1.0.apk" app/build/outputs/apk/debug/app-x86_64-debug.apk ui-comparison
+          "$RUNNER_TEMP/ui-python/bin/python" scripts/compare-android-ui.py "$RUNNER_TEMP/MRTT-v1.0.apk" app/build/outputs/apk/release/app-x86_64-release.apk ui-comparison
       - uses: actions/upload-artifact@v4
         if: always()
         with:

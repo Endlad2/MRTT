@@ -275,7 +275,7 @@ fun WDTTTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
+        androidx.compose.runtime.LaunchedEffect(view, darkTheme, colorScheme) {
             val window = (view.context as Activity).window
             val navigationBarColor = if (darkTheme) {
                 Color.Transparent

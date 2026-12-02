@@ -34,9 +34,13 @@ def find(*labels):
 
 
 def tap_node(node):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+    x1, y1, x2, y2 = bounds(node)
     assert x2 > x1 and y2 > y1, node.attrib
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.get("bounds", ""))))
 
 
 def tap(*labels):
@@ -100,6 +104,17 @@ def exercise(version, apk, package):
     frames = adb("shell", "dumpsys", "gfxinfo", package)
     (output / f"{version}-frames.txt").write_bytes(frames)
     assert re.search(rb"Total frames rendered:\s*[1-9]", frames), f"{version}: no frame data"
+    tap("Транспорт")
+    slider = next((node for node in nodes() if node.get("class") == "android.widget.SeekBar"), None)
+    if slider is not None:
+        left, top, right, bottom = bounds(slider)
+        y = str((top + bottom) // 2)
+        start, end = str(left + (right-left)//5), str(right - (right-left)//5)
+        adb("shell", "dumpsys", "gfxinfo", package, "reset")
+        for _ in range(3):
+            adb("shell", "input", "swipe", start, y, end, y, "400")
+            adb("shell", "input", "swipe", end, y, start, y, "400")
+        (output / f"{version}-slider-frames.txt").write_bytes(adb("shell", "dumpsys", "gfxinfo", package))
     adb("shell", "am", "force-stop", package)
 
 
@@ -121,10 +136,11 @@ for version, apk, package in (("v1.0", baseline, "app.mrtt"), ("dev", candidate,
 
 report = []
 for version in ("v1.0", "dev"):
-    frame_file = output / f"{version}-frames.txt"
-    if frame_file.exists():
-        metrics = re.findall(r"^(?:Total frames rendered|Janky frames|95th percentile):.*$", frame_file.read_text(), re.M)
-        report.append(f"{version}: {'; '.join(metrics)}")
+    for metric in ("frames", "slider-frames"):
+        frame_file = output / f"{version}-{metric}.txt"
+        if frame_file.exists():
+            metrics = re.findall(r"^(?:Total frames rendered|Janky frames|95th percentile):.*$", frame_file.read_text(), re.M)
+            report.append(f"{version} {metric}: {'; '.join(metrics)}")
 for screen in ("profiles", "profile-import", "servers", "server-form", "transport"):
     before = output / f"v1.0-{screen}.png"
     after = output / f"dev-{screen}.png"

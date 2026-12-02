@@ -102,8 +102,9 @@ android {
                 println("✅ Signing config applied: ${resolvedFile.absolutePath}")
             } else {
                 check(!legacyUpgrade) { "Original MRTT release keystore was not found." }
-                println("⚠️ WARNING: Keystore not found, using debug signing")
-                println("   Looked for: ${resolvedFile?.absolutePath ?: keyFile}")
+                if (providers.gradleProperty("mrttPreviewSigning").orNull == "true") {
+                    signingConfig = signingConfigs.getByName("debug")
+                }
             }
         }
     }

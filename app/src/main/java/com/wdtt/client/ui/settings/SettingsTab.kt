@@ -219,21 +219,15 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                 scope.launch { store.saveTurnTransport(value) }
             }
 
-            var power by remember(profileId, workers) { mutableFloatStateOf(workers.coerceIn(1, 100).toFloat()) }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Мощность", style = MaterialTheme.typography.titleMedium)
-                Text((binding?.workers ?: power.roundToInt()).toString(), fontWeight = FontWeight.Bold)
-            }
-            WorkerSlider(value = binding?.workers?.toFloat() ?: power, onValueChange = { power = it },
-                enabled = enabled && binding == null,
-                onValueChangeFinished = {
-                    val target = power.roundToInt()
+            key(profileId) {
+                WorkerControls(binding?.workers ?: workers, enabled && binding == null) { target ->
                     val id = profileId
                     scope.launch {
                         profiles.saveProfileWorkers(id, target)
                         store.saveWorkerCount(id, target)
                     }
-                })
+                }
+            }
 
             AnimatedVisibility(mode == SettingsStore.CONNECTION_MODE_SOCKS,
                 enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -254,13 +248,19 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WorkerSlider(value: Float, onValueChange: (Float) -> Unit, enabled: Boolean, onValueChangeFinished: () -> Unit) {
+private fun WorkerControls(workers: Int, enabled: Boolean, onCommit: (Int) -> Unit) {
+    var power by remember(workers) { mutableFloatStateOf(workers.coerceIn(1, 100).toFloat()) }
+    val rounded by remember { derivedStateOf { power.roundToInt() } }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Мощность", style = MaterialTheme.typography.titleMedium)
+        Text(rounded.toString(), fontWeight = FontWeight.Bold)
+    }
     val colors = MaterialTheme.colorScheme
     val fill = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
     Slider(
-        value = value,
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
+        value = power,
+        onValueChange = { power = it },
+        onValueChangeFinished = { if (rounded != workers) onCommit(rounded) },
         valueRange = 1f..100f,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),

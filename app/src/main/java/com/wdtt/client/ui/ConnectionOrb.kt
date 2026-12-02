@@ -47,9 +47,14 @@ internal fun ConnectionOrb(connected: Boolean, busy: Boolean, label: String, mod
     val pressed by interaction.collectIsPressedAsState()
     val pressScale = animateFloatAsState(if (pressed) .93f else 1f, tween(140), label = "orb press")
     val activity = animateFloatAsState(if (connected || busy) 1f else 0f, tween(220), label = "orb status")
+    val activeMotion = connected || busy
     Box(modifier.semantics { contentDescription = label }
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-        .graphicsLayer { scaleX = pressScale.value; scaleY = pressScale.value }
+        .graphicsLayer {
+            val breathe = if (activeMotion) 1f else 1f + .012f * sin(motion.value * (2 * PI).toFloat())
+            scaleX = pressScale.value * breathe
+            scaleY = scaleX
+        }
         .drawWithCache {
             val radius = size.minDimension * 0.33f
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -75,13 +80,24 @@ internal fun ConnectionOrb(connected: Boolean, busy: Boolean, label: String, mod
             val curveCos = FloatArray(angles.size) { cos(3 * angles[it]) }
             val width = 1.dp.toPx()
             val glyph = radius * 0.34f
-            onDrawBehind {
-                val progress = motion.value
-                val phase = progress * (2 * PI).toFloat()
+            fun outline(path: Path, phase: Float, strength: Float) {
                 val sine = sin(phase)
                 val cosine = cos(phase)
+                path.rewind()
+                for (index in angles.indices) {
+                    val wave = waveSin[index] * cosine + waveCos[index] * sine
+                    val curve = curveSin[index] * cosine - curveCos[index] * sine
+                    val r = radius * (1f + strength * (.06f * wave + .02f * curve))
+                    val x = center.x + xs[index] * r
+                    val y = center.y + ys[index] * r
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+            }
+            val idleEdge = Path().also { outline(it, 0f, .32f) }
+            onDrawBehind {
+                val progress = if (activeMotion) motion.value else 0f
                 val active = activity.value
-                val strength = .32f + active * .68f
                 if (active > .01f) {
                     drawCircle(glow, radius * 1.55f, center, alpha = active)
                     repeat(3) { ring ->
@@ -90,19 +106,10 @@ internal fun ConnectionOrb(connected: Boolean, busy: Boolean, label: String, mod
                             radius * (1.08f + 0.5f * wave), center, style = Stroke(width))
                     }
                 }
-                edge.rewind()
-                for (index in angles.indices) {
-                    val wave = waveSin[index] * cosine + waveCos[index] * sine
-                    val curve = curveSin[index] * cosine - curveCos[index] * sine
-                    val r = radius * (1f + strength * (.06f * wave + .02f * curve))
-                    val x = center.x + xs[index] * r
-                    val y = center.y + ys[index] * r
-                    if (index == 0) edge.moveTo(x, y) else edge.lineTo(x, y)
-                }
-                edge.close()
-                drawPath(edge, body, alpha = if (light) 1f else .5f + active * .5f)
-                drawPath(edge, shine)
-                drawPath(edge, rim, style = Stroke(width * 1.2f))
+                val path = if (activeMotion) edge.also { outline(it, progress * (2 * PI).toFloat(), .32f + active * .68f) } else idleEdge
+                drawPath(path, body, alpha = if (light) 1f else .5f + active * .5f)
+                drawPath(path, shine)
+                drawPath(path, rim, style = Stroke(width * 1.2f))
                 if (busy) {
                     val ring = radius * 1.14f
                     drawArc(ink, progress * 1080f, 115f, false, center - Offset(ring, ring), Size(ring * 2, ring * 2),
