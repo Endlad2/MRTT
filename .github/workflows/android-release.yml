@@ -73,7 +73,7 @@ jobs:
             "KEY_PASSWORD=$KEY_PASSWORD" > local.properties
 
       - name: Build release APKs
-        run: ./gradlew :app:testReleaseUnitTest :app:assembleRelease -PmrttLegacyUpgrade=true -PtargetAbis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease -PmrttLegacyUpgrade=true -PtargetAbis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
 
       - name: Verify and name APKs
         shell: bash
