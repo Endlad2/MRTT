@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+func (p *maxBindingProvider) callLease(ctx context.Context, grant bindingGrant, account maxAccount, token string) (bindingLease, error) {
+	var lease bindingLease
+	sessionData, _ := json.Marshal(map[string]any{
+		"auth_token": token, "client_type": "SDK_JS", "client_version": "1.1",
+		"device_id": account.DeviceID, "version": 3,
+	})
+	// This is the provider's Calls exchange name. It always receives the
+	// separate authorization above from an authenticated account session.
+	login, err := p.postCalls(ctx, "auth.anonymLogin", url.Values{"session_data": {string(sessionData)}})
+	if err != nil {
+		return lease, err
+	}
+	var sessionKey string
+	if json.Unmarshal(login["session_key"], &sessionKey) != nil || sessionKey == "" {
+		return lease, errors.New("MAX: no authenticated Calls session")
+	}
+	if account.ConversationID == "" {
+		id := newMAXConversationID()
+		payload, _ := json.Marshal(map[string]any{"chat_id": account.GroupID, "is_video": false})
+		started, err := p.postCalls(ctx, "vchat.startConversation", url.Values{
+			"session_key": {sessionKey}, "conversationId": {id},
+			"isVideo": {"false"}, "protocolVersion": {"5"}, "payload": {string(payload)},
+		})
+		if err != nil {
+			return lease, err
+		}
+		for _, field := range []string{"id", "conversationId"} {
+			var returned string
+			if json.Unmarshal(started[field], &returned) == nil && maxConversationID.MatchString(returned) {
+				id = returned
+				break
+			}
+		}
+		account.ConversationID = id
+		if err := p.store.save(grant.Account, account); err != nil {
+			return lease, err
+		}
+	}
+	response, err := p.postCalls(ctx, "vchat.getConversationParams", url.Values{
+		"session_key": {sessionKey}, "conversationId": {account.ConversationID},
+	})
+	if err != nil {
+		return lease, err
+	}
+	lease = maxTURNParameters(response)
+	lease.ExpiresAt = min(time.Now().Add(2*time.Minute).Unix(), grant.ExpiresAt)
+	return lease, nil
+}
+
+func (p *maxBindingProvider) postCalls(ctx context.Context, method string, values url.Values) (map[string]json.RawMessage, error) {
+	values.Set("method", method)
+	values.Set("format", "JSON")
+	values.Set("application_key", "CNHIJPLGDIHBABABA")
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.calls, strings.NewReader(values.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Origin", maxWebOrigin)
+	response, err := p.http.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("MAX Calls %s: request failed", method)
+	}
+	defer response.Body.Close()
+	const maxCallsResponse = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxCallsResponse+1))
+	var out map[string]json.RawMessage
+	if err != nil || len(raw) > maxCallsResponse || response.StatusCode != http.StatusOK ||
+		json.Unmarshal(raw, &out) != nil || len(out) == 0 {
+		return nil, fmt.Errorf("MAX Calls %s: invalid response", method)
+	}
+	for _, field := range []string{"error", "error_code", "error_msg"} {
+		switch string(out[field]) {
+		case "", "null", "0", `""`:
+		default:
+			return nil, fmt.Errorf("MAX Calls %s: provider refused operation", method)
+		}
+	}
+	return out, nil
+}
+
+func maxTURNParameters(response map[string]json.RawMessage) bindingLease {
+	type server struct {
+		User       string          `json:"username"`
+		Password   string          `json:"password"`
+		Credential string          `json:"credential"`
+		URLs       json.RawMessage `json:"urls"`
+		URL        string          `json:"url"`
+	}
+	var turn server
+	if json.Unmarshal(response["turn_server"], &turn) == nil && turn.User != "" {
+		return maxTURNLease(turn.User, turn.Password, turn.Credential, turn.URL, turn.URLs)
+	}
+	for _, field := range []string{"turn_servers", "iceServers"} {
+		var servers []server
+		if json.Unmarshal(response[field], &servers) == nil {
+			for _, turn := range servers {
+				lease := maxTURNLease(turn.User, turn.Password, turn.Credential, turn.URL, turn.URLs)
+				if len(lease.URLs) > 0 && lease.Username != "" && lease.Password != "" {
+					return lease
+				}
+			}
+		}
+	}
+	return bindingLease{}
+}
+
+func maxTURNLease(user, password, credential, address string, raw json.RawMessage) bindingLease {
+	if credential != "" {
+		password = credential
+	}
+	var addresses []string
+	if json.Unmarshal(raw, &addresses) != nil {
+		if json.Unmarshal(raw, &address) != nil && address == "" {
+			return bindingLease{}
+		}
+		addresses = []string{address}
+	}
+	if len(addresses) == 0 && address != "" {
+		addresses = []string{address}
+	}
+	lease := bindingLease{Username: user, Password: password}
+	for _, address := range addresses {
+		address = strings.TrimSpace(address)
+		if strings.HasPrefix(address, "turn:") && len(lease.URLs) < 8 {
+			lease.URLs = append(lease.URLs, address)
+		}
+	}
+	return lease
+}
+
+func newMAXConversationID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}

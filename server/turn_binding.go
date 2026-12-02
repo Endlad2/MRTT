@@ -50,7 +50,7 @@ func readBindingRegistry(path string) (bindingRegistry, error) {
 	const maxRegistry = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(file, maxRegistry+1))
 	if err != nil || len(raw) > maxRegistry || json.Unmarshal(raw, &registry) != nil ||
-		registry.Sockets == nil || registry.Grants == nil {
+		registry.Grants == nil {
 		return registry, errors.New("неверный реестр привязок TURN")
 	}
 	for provider, socket := range registry.Sockets {
@@ -61,7 +61,7 @@ func readBindingRegistry(path string) (bindingRegistry, error) {
 	return registry, nil
 }
 
-func turnBindingHandler(path string) http.HandlerFunc {
+func turnBindingHandler(path string, maxProvider *maxBindingProvider) http.HandlerFunc {
 	requestSlots := make(chan struct{}, 16)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -105,12 +105,21 @@ func turnBindingHandler(path string) http.HandlerFunc {
 			return
 		}
 		socket := registry.Sockets[grant.Provider]
-		if socket == "" {
+		var lease bindingLease
+		switch {
+		case socket != "":
+			lease, err = requestBindingLease(r.Context(), socket, grant)
+		case grant.Provider == "max" && maxProvider != nil:
+			lease, err = maxProvider.lease(r.Context(), grant)
+		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		lease, err := requestBindingLease(r.Context(), socket, grant)
-		if err != nil {
+		if errors.Is(err, errMAXLogin) {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if err != nil || !validBindingLease(lease, grant) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
@@ -152,17 +161,23 @@ func requestBindingLease(ctx context.Context, socket string, grant bindingGrant)
 	}
 	const maxLease = 16 << 10
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLease+1))
+	if err != nil || len(raw) > maxLease || json.Unmarshal(raw, &lease) != nil {
+		return lease, errors.New("адаптер выдал некорректный TURN-доступ")
+	}
+	return lease, nil
+}
+
+func validBindingLease(lease bindingLease, grant bindingGrant) bool {
 	now := time.Now().Unix()
-	if err != nil || len(raw) > maxLease || json.Unmarshal(raw, &lease) != nil ||
-		len(lease.Username) == 0 || len(lease.Username) > 512 || len(lease.Password) == 0 ||
+	if len(lease.Username) == 0 || len(lease.Username) > 512 || len(lease.Password) == 0 ||
 		len(lease.Password) > 512 || len(lease.URLs) == 0 || len(lease.URLs) > 8 ||
 		lease.ExpiresAt <= now+10 || lease.ExpiresAt > now+600 || lease.ExpiresAt > grant.ExpiresAt {
-		return lease, errors.New("адаптер выдал некорректный TURN-доступ")
+		return false
 	}
 	for _, address := range lease.URLs {
 		if !strings.HasPrefix(address, "turn:") || len(address) > 512 {
-			return lease, errors.New("адаптер выдал некорректный TURN-адрес")
+			return false
 		}
 	}
-	return lease, nil
+	return true
 }

@@ -40,7 +40,7 @@ func loadTurnBinding(peer string) (*turnBinding, error) {
 		return nil, errors.New("неверная конфигурация серверной привязки TURN")
 	}
 	client := &http.Client{
-		Timeout:       12 * time.Second,
+		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return &turnBinding{provider, endpoint, grant, peer, client}, nil
@@ -63,6 +63,11 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", "", nil, errors.New("сервер отклонил ключ привязки TURN")
+	case http.StatusConflict:
+		if b.provider == "max" {
+			return "", "", nil, errors.New("MAX отклонил сессию привязки: владелец сервера должен заново привязать аккаунт")
+		}
+		return "", "", nil, errors.New("сессия серверной привязки недоступна")
 	default:
 		return "", "", nil, errors.New("сервер привязки сейчас не выдаёт TURN-доступ")
 	}

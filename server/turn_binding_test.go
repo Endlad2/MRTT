@@ -63,7 +63,7 @@ func TestTurnBindingPassesOnlyAssignedAccountAndRevokes(t *testing.T) {
 		}
 	}
 	save()
-	handler := turnBindingHandler(path)
+	handler := turnBindingHandler(path, nil)
 	call := func(provider, peer string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]string{"provider": provider, "peer": peer, "account": "other-account"})
 		req := httptest.NewRequest(http.MethodPost, "/api/turn-binding", bytes.NewReader(body))

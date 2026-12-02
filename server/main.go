@@ -48,9 +48,29 @@ func main() {
 	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
 	noWeb := flag.Bool("no-web", false, "выключить HTTP API и HTTPS admin API")
 	bindings := flag.String("turn-bindings", "", "закрытый JSON-реестр привязок TURN для HTTPS API")
+	maxAccounts := flag.String("max-accounts-dir", "", "закрытая директория зашифрованных MAX аккаунтов")
+	maxKeyFile := flag.String("max-key-file", "", "файл ключа шифрования MAX (32 байта в base64)")
+	maxImport := flag.String("max-import", "", "импортировать MAX аккаунт с указанным ID из stdin и выйти")
 	desired := flag.String("desired", "", "путь к JSON со списком паролей панели")
 	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
+	var maxProvider *maxBindingProvider
+	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" {
+		store, err := openMAXAccountStore(*maxAccounts, *maxKeyFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if *maxImport != "" {
+			if err := store.importAccount(*maxImport, os.Stdin); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+		if *bindings == "" {
+			log.Fatal("[MAX] --max-accounts-dir требует --turn-bindings")
+		}
+		maxProvider = newMAXBindingProvider(store)
+	}
 	if *bindings != "" {
 		if *noWeb || *adminListen == "" {
 			log.Fatal("[TURN] --turn-bindings требует HTTPS admin API")
@@ -277,14 +297,14 @@ func main() {
 				mux := http.NewServeMux()
 				registerAdminAPIRoutes(mux)
 				if *bindings != "" {
-					mux.HandleFunc("/api/turn-binding", turnBindingHandler(*bindings))
+					mux.HandleFunc("/api/turn-binding", turnBindingHandler(*bindings, maxProvider))
 				}
 				server := &http.Server{
 					Addr:              *adminListen,
 					Handler:           http.MaxBytesHandler(mux, 64<<10),
 					ReadHeaderTimeout: 5 * time.Second,
 					ReadTimeout:       10 * time.Second,
-					WriteTimeout:      10 * time.Second,
+					WriteTimeout:      35 * time.Second,
 					IdleTimeout:       30 * time.Second,
 					MaxHeaderBytes:    16 << 10,
 					TLSConfig: &tls.Config{

@@ -168,6 +168,11 @@ check_install_inputs() {
     [ -s "$UPLOAD_DIR/wdtt-server" ] || die "Серверный бинарник не загружен. Повторите установку из нового приложения."
     [ -s "$UPLOAD_DIR/wdtt-admin.token" ] || die "Токен панели не загружен."
     [ -s "$UPLOAD_DIR/wdtt-main.password" ] || die "Пароль владельца не загружен."
+    if [ -e "$WDTT_CONFIG_DIR/max-accounts" ] || [ -e "$WDTT_CONFIG_DIR/max.key" ]; then
+        [ -d "$WDTT_CONFIG_DIR/max-accounts" ] && [ -s "$WDTT_CONFIG_DIR/max.key" ] &&
+            [ -s "$WDTT_CONFIG_DIR/turn-bindings.json" ] ||
+            die "Для MAX нужны max-accounts, max.key и turn-bindings.json в $WDTT_CONFIG_DIR."
+    fi
     local old_pid
     old_pid=$(systemctl show --property=MainPID --value wdtt.service 2>/dev/null || true)
     if systemctl is-active --quiet mrtt.service; then
@@ -420,7 +425,6 @@ wdtt_cleanup() {
     systemctl disable wdtt 2>/dev/null || true
     rm -f /etc/systemd/system/wdtt.service 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
-    pkill -x wdtt-server 2>/dev/null || killall wdtt-server 2>/dev/null || true
 
     # Удаляем только собственный интерфейс WDTT.
     ip link show "$WDTT_IFACE" >/dev/null 2>&1 && ip link del "$WDTT_IFACE" 2>/dev/null || true
@@ -429,9 +433,7 @@ wdtt_cleanup() {
     fw_cleanup_wdtt_rules "$(detect_wan_interface)"
 
     rm -f /usr/local/bin/wdtt-server 2>/dev/null || true
-    cleanup_config_dir_keep_access_db
-
-    echo "✓ Очистка завершена (база доступа сохранена)"
+    echo "✓ Очистка завершена (конфигурация и база доступа сохранены)"
 }
 
 # ─── Sysctl тюнинг ───────────────────────────────────────────────────────────
@@ -573,6 +575,14 @@ setup_wdtt_service() {
         admin_exec_arg="-admin ${ADMIN_ID}"
     fi
 
+    local binding_exec_arg=""
+    if [ -s "$WDTT_CONFIG_DIR/turn-bindings.json" ]; then
+        binding_exec_arg="-turn-bindings ${WDTT_CONFIG_DIR}/turn-bindings.json"
+        if [ -d "$WDTT_CONFIG_DIR/max-accounts" ]; then
+            binding_exec_arg+=" -max-accounts-dir ${WDTT_CONFIG_DIR}/max-accounts -max-key-file ${WDTT_CONFIG_DIR}/max.key"
+        fi
+    fi
+
     cat > /etc/systemd/system/wdtt.service << WDTTSVC
 [Unit]
 Description=WDTT VPN Server
@@ -583,7 +593,7 @@ Wants=network-online.target
 Type=simple
 ExecStartPre=-/usr/bin/env bash -c "ip link show ${WDTT_IFACE} >/dev/null 2>&1 && ip link del ${WDTT_IFACE} 2>/dev/null || true"
 ExecStartPre=-/usr/bin/env bash -c "if command -v iptables >/dev/null 2>&1; then iptables -C INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT 2>/dev/null || iptables -I INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT; iptables -C INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP 2>/dev/null || iptables -I INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP; iptables -C INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; ${direct_fw_rule}${raw_fw_rule}fi"
-ExecStart=/usr/local/bin/wdtt-server -listen 0.0.0.0:${DTLS_PORT} -wg-port ${WG_PORT} -config-dir ${WDTT_CONFIG_DIR} -password-file ${WDTT_CONFIG_DIR}/main.password ${admin_exec_arg} ${bot_exec_arg} -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${WDTT_CONFIG_DIR}/admin.token -admin-cert ${WDTT_CONFIG_DIR}/admin.crt -admin-key ${WDTT_CONFIG_DIR}/admin.key ${direct_exec_arg} ${raw_exec_arg}
+ExecStart=/usr/local/bin/wdtt-server -listen 0.0.0.0:${DTLS_PORT} -wg-port ${WG_PORT} -config-dir ${WDTT_CONFIG_DIR} -password-file ${WDTT_CONFIG_DIR}/main.password ${admin_exec_arg} ${bot_exec_arg} -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${WDTT_CONFIG_DIR}/admin.token -admin-cert ${WDTT_CONFIG_DIR}/admin.crt -admin-key ${WDTT_CONFIG_DIR}/admin.key ${direct_exec_arg} ${raw_exec_arg} ${binding_exec_arg}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -650,7 +660,6 @@ do_uninstall() {
     systemctl daemon-reload
 
     ip link show "$WDTT_IFACE" >/dev/null 2>&1 && ip link del "$WDTT_IFACE" 2>/dev/null || true
-    pkill -x wdtt-server 2>/dev/null || true
 
     fw_cleanup_wdtt_rules "$(detect_wan_interface)"
 
