@@ -1,5 +1,7 @@
 package com.wdtt.client.ui
 
+import androidx.compose.ui.graphics.luminance
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -130,8 +132,8 @@ fun LogsTab() {
             }
         }
 
-        val isDark = isSystemInDarkTheme()
-        val terminalBg = if (isDark) WDTTColors.terminalBgDark else WDTTColors.terminalBg
+        val colors = MaterialTheme.colorScheme
+        val isDark = colors.background.luminance() < .5f
 
         // Переживает clearLogs() (вызывается на каждый новый старт подключения) —
         // без этого текст последней фатальной ошибки исчезал раньше, чем
@@ -171,9 +173,8 @@ fun LogsTab() {
 
         Card(
             modifier = Modifier.fillMaxSize(),
-            colors = CardDefaults.cardColors(containerColor = terminalBg),
-            shape = RoundedCornerShape(20.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+            colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow, contentColor = colors.onSurface),
+            shape = MaterialTheme.shapes.large,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (pinnedStatsMessage != null || uptimeText != null) {
@@ -270,8 +271,8 @@ fun LogsTab() {
                             Icon(
                                 imageVector = Icons.Filled.Notes,
                                 contentDescription = null,
-                                modifier = Modifier.size(64.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                modifier = Modifier.size(32.dp),
+                                tint = colors.onSurfaceVariant
                             )
                             Text(
                                 text = "Логи пусты",
@@ -282,7 +283,7 @@ fun LogsTab() {
                             Text(
                                 text = "Здесь будут отображаться события туннеля",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                color = colors.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
                         }

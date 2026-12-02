@@ -1,5 +1,7 @@
 package com.wdtt.client
 
+import androidx.compose.ui.unit.dp
+
 import android.os.Build
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -198,6 +200,9 @@ private val MrttDarkColorScheme = darkColorScheme(
     tertiaryContainer = Color(0xFF5A3900), onTertiaryContainer = Color(0xFFFFE5BD),
     background = Color.Black, onBackground = Color(0xFFF5F5F7),
     surface = Color(0xFF151518), onSurface = Color(0xFFF5F5F7),
+    surfaceContainerLowest = Color(0xFF0B0B0C), surfaceContainerLow = Color(0xFF101012),
+    surfaceContainer = Color(0xFF151518), surfaceContainerHigh = Color(0xFF1B1B1E),
+    surfaceContainerHighest = Color(0xFF242429),
     surfaceVariant = Color(0xFF1C1C20), onSurfaceVariant = Color(0xFF8E8E96),
     outline = Color(0xFF69696F), outlineVariant = Color(0xFF2C2C31),
     surfaceTint = Color.Transparent,
@@ -212,6 +217,9 @@ private val MrttLightColorScheme = lightColorScheme(
     tertiaryContainer = Color(0xFFFFE4B7), onTertiaryContainer = Color(0xFF241400),
     background = Color.White, onBackground = Color(0xFF0A0A0B),
     surface = Color(0xFFF3F3F6), onSurface = Color(0xFF0A0A0B),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F8FA),
+    surfaceContainer = Color(0xFFF3F3F6), surfaceContainerHigh = Color(0xFFEEEEF1),
+    surfaceContainerHighest = Color(0xFFE6E6EA),
     surfaceVariant = Color(0xFFEDEDF0), onSurfaceVariant = Color(0xFF696970),
     outline = Color(0xFF8E8E96), outlineVariant = Color(0xFFDDDDE2),
     surfaceTint = Color.Transparent,
@@ -290,6 +298,17 @@ fun WDTTTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = WDTTTypography,
-        content = content
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        ),
+        content = {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colorScheme.onBackground) {
+                content()
+            }
+        },
     )
 }

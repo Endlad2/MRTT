@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -42,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.wdtt.client.ui.mrttGlass
+import com.wdtt.client.ui.MrttDialog
 
 @Composable
 internal fun ConnectionHome(
@@ -68,7 +68,7 @@ internal fun ConnectionHome(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val orbSize = minOf(270.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
+            val orbSize = minOf(218.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -107,7 +107,7 @@ internal fun ConnectionHome(
         }
         val profileShape = RoundedCornerShape(24.dp)
         Surface(onClick = openProfiles, modifier = Modifier.fillMaxWidth().mrttGlass(profileShape),
-            shape = profileShape, color = Color.Transparent) {
+            shape = profileShape, color = Color.Transparent, contentColor = colors.onSurface) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Text(profileName.ifBlank { "Профиль не выбран" }, style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -143,12 +143,11 @@ internal fun BindingDialog(profileId: String, peer: String, initialProvider: Str
     val bindings = remember(context) { TurnBindings(context) }
     var linked by remember(bindings, profileId, peer) { mutableStateOf(false) }
     LaunchedEffect(bindings, profileId, peer) { linked = bindings.hasBinding(profileId, peer) }
-    AlertDialog(
+    MrttDialog(
         onDismissRequest = onClose,
         title = { Text("Серверная привязка") },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(onClick = { provider = "vk" }) {
@@ -163,6 +162,7 @@ internal fun BindingDialog(profileId: String, peer: String, initialProvider: Str
                     onValueChange = { input = it.take(4096) },
                     label = { Text("Конфигурация привязки") },
                     visualTransformation = PasswordVisualTransformation(),
+                    shape = MaterialTheme.shapes.small,
                     maxLines = 4,
                 )
                 if (message.isNotEmpty()) Text(message)

@@ -37,9 +37,9 @@ object PingHelper {
             val manualPorts = store.manualPortsEnabled.first()
             val defaultPort = if (manualPorts) store.serverDtlsPort.first() else 56000
             val peerWithPort = PeerAddress.ensurePort(profile.peer, defaultPort)
-            val bindings = TurnBindings(context).options(profile.id, peerWithPort)
-            val binding = if (provider == null) bindings?.active else
-                bindings?.grants?.firstOrNull { it.provider == provider } ?: return@withContext -1L
+            val bindings = TurnBindings(context)
+            val binding = if (provider == null) bindings.forProfile(profile.id, peerWithPort) else
+                bindings.options(profile.id, peerWithPort)?.grants?.firstOrNull { it.provider == provider } ?: return@withContext -1L
 
             val goDnsArg = store.resolveGoDnsArg()
             val cmd = mutableListOf(

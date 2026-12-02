@@ -440,6 +440,7 @@ fun MainScreen(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 Row(
                     modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp),
@@ -453,13 +454,13 @@ fun MainScreen(
                         selectedTab = 2
                         requestCreateProfile = true
                     }) {
-                        Icon(Icons.Filled.ImportExport, contentDescription = "Импорт конфигурации")
+                        Icon(Icons.Filled.ImportExport, contentDescription = "Импорт конфигурации", tint = MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(modifier = Modifier.size(38.dp), onClick = scanQr) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код")
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код", tint = MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(modifier = Modifier.size(38.dp), onClick = { showQuickSettings = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Настройки")
+                        Icon(Icons.Filled.Settings, contentDescription = "Настройки", tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             },

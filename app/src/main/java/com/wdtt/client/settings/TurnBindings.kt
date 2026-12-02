@@ -52,7 +52,12 @@ internal class TurnBindingConfig private constructor(
     }
 }
 
-internal class ProfileTurnBindings(val selected: String, val grants: List<TurnBindingConfig>, val defaultTunnel: Boolean = false) {
+internal data class ProfileTurnBindings(
+    val selected: String,
+    val grants: List<TurnBindingConfig>,
+    val defaultTunnel: Boolean = false,
+    val serverSelected: Boolean = true,
+) {
     init {
         require(grants.size in 1..2 && grants.map { it.provider }.distinct().size == grants.size)
         require(grants.any { it.provider == selected } && grants.map { it.peer }.distinct().size == 1)
@@ -61,7 +66,8 @@ internal class ProfileTurnBindings(val selected: String, val grants: List<TurnBi
     val active: TurnBindingConfig get() = grants.first { it.provider == selected }
 
     fun encode(): String = JSONObject().put("selected", selected)
-        .put("bindings", JSONArray(grants.map { JSONObject(it.encode()) })).put("default_tunnel", defaultTunnel).toString()
+        .put("bindings", JSONArray(grants.map { JSONObject(it.encode()) })).put("default_tunnel", defaultTunnel)
+        .put("server_selected", serverSelected).toString()
 
     companion object {
         fun parse(text: String): ProfileTurnBindings {
@@ -75,7 +81,7 @@ internal class ProfileTurnBindings(val selected: String, val grants: List<TurnBi
             require(entries.length() in 1..2)
             return ProfileTurnBindings(json.getString("selected"), List(entries.length()) {
                 TurnBindingConfig.parse(entries.getJSONObject(it).toString())
-            }, json.optBoolean("default_tunnel"))
+            }, json.optBoolean("default_tunnel"), json.optBoolean("server_selected", true))
         }
     }
 }
@@ -85,9 +91,17 @@ internal class TurnBindings(context: Context) {
     private val secrets = SecureStringStore(context)
     private val profiles = ProfilesStore(context)
 
-    suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? = options(profileId, peer)?.active
+    suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? =
+        storedOptions(profileId, peer)?.takeIf { it.serverSelected }?.active?.also { requirePeer(it, peer) }
 
-    suspend fun options(profileId: String, peer: String): ProfileTurnBindings? {
+    suspend fun options(profileId: String, peer: String): ProfileTurnBindings? =
+        storedOptions(profileId, peer)?.also { requirePeer(it.active, peer) }
+
+    private fun requirePeer(config: TurnBindingConfig, peer: String) {
+        check(config.peer == peer) { "У привязки другой адрес или порт подключения." }
+    }
+
+    suspend fun storedOptions(profileId: String, peer: String): ProfileTurnBindings? {
         if (profileId.isBlank()) return null
         val encrypted = profiles.encryptedBinding(profileId) ?: values.getString("profile:$profileId", null)
         if (encrypted == null) {
@@ -95,9 +109,7 @@ internal class TurnBindings(context: Context) {
             return null
         }
         val plain = checkNotNull(secrets.decrypt(encrypted)) { "Ключ привязки недоступен. Импортируйте его снова." }
-        return ProfileTurnBindings.parse(plain).also {
-            check(it.active.peer == peer) { "У привязки другой адрес или порт подключения." }
-        }
+        return ProfileTurnBindings.parse(plain)
     }
 
     suspend fun save(profileId: String, peer: String, text: String, expectedProvider: String): TurnBindingConfig {
@@ -113,7 +125,14 @@ internal class TurnBindings(context: Context) {
     suspend fun select(profileId: String, peer: String, provider: String): Boolean {
         val options = options(profileId, peer) ?: return false
         if (options.grants.none { it.provider == provider }) return false
-        profiles.updateBinding(profileId, secrets.encrypt(ProfileTurnBindings(provider, options.grants, options.defaultTunnel).encode()))
+        profiles.updateBinding(profileId, secrets.encrypt(options.copy(selected = provider, serverSelected = true).encode()))
+        return true
+    }
+
+    suspend fun selectSource(profileId: String, peer: String, useServer: Boolean): Boolean {
+        val saved = storedOptions(profileId, peer) ?: return !useServer
+        if (useServer) requirePeer(saved.active, peer)
+        profiles.updateBinding(profileId, secrets.encrypt(saved.copy(serverSelected = useServer).encode()))
         return true
     }
 

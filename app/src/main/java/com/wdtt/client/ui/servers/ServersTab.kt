@@ -697,7 +697,7 @@ private fun ServerListScreen(
 @Composable
 private fun AddServerButton(onClick: () -> Unit) {
     val shape = RoundedCornerShape(percent = 50)
-    Surface(onClick = onClick, color = Color.Transparent, shape = shape,
+    Surface(onClick = onClick, color = Color.Transparent, shape = shape, contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().height(52.dp).mrttGlass(shape)) {
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Add, contentDescription = null)

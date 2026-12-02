@@ -6,6 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,11 +53,11 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
         form.adminPassword.length in 1..256 && form.adminPassword.trim() == form.adminPassword &&
         form.adminPassword.none { it == '|' || it.isISOControl() } &&
         (if (form.sshUseKey) form.sshPrivateKey.isNotBlank() else form.sshPassword.isNotEmpty())
-    AlertDialog(
+    MrttDialog(
         onDismissRequest = { if (!saving) onClose() },
-        title = { Text(if (serverId == null) "Новый сервер" else "Сервер") },
+        title = { Text(if (serverId == null) "Новый сервер" else "Сервер", fontWeight = FontWeight.Bold) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ServerField(form.name, { form = form.copy(name = it) }, "Название (необязательно)")
                 ServerField(form.ip, { form = form.copy(ip = it.filterNot(Char::isWhitespace)) }, "IP или домен VPS")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -63,7 +68,8 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                     if (form.sshUseKey) "key" else "password", !saving, { form = form.copy(sshUseKey = it == "key") })
                 if (form.sshUseKey) {
                     OutlinedTextField(form.sshPrivateKey, { form = form.copy(sshPrivateKey = it) },
-                        label = { Text("Приватный ключ (PEM / OpenSSH)") }, minLines = 3, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                         label = { Text("Приватный ключ (PEM / OpenSSH)") }, minLines = 3, maxLines = 5,
+                         shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
                     ServerField(form.sshKeyPassphrase, { form = form.copy(sshKeyPassphrase = it) }, "Пароль ключа (если есть)", secret = true)
                 } else {
                     ServerField(form.sshPassword, { form = form.copy(sshPassword = it) }, "SSH-пароль", secret = true)
@@ -71,18 +77,19 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 ServerField(udp, { udp = it.filter(Char::isDigit).take(5) }, "UDP-порт")
                 ServerField(form.adminPassword, { form = form.copy(adminPassword = it) }, "Пароль владельца", secret = true)
                 TextButton(onClick = { advanced = !advanced }) { Text("Дополнительные параметры") }
-                if (advanced) {
+                AnimatedVisibility(advanced, enter = expandVertically(), exit = shrinkVertically()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ServerField(wg, { wg = it.filter(Char::isDigit).take(5) }, "Порт WireGuard")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
                         ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
                     }
+                    }
                 }
-                if (!valid) Text("Укажите адрес, доступ по SSH, порты и пароль владельца.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
-            TextButton(enabled = valid && !saving, onClick = {
+            Button(enabled = valid && !saving, shape = CircleShape, onClick = {
                 saving = true
                 val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], wgPort = ports[2],
                     manualPortsEnabled = initial.manualPortsEnabled || ports[1] != 56000 || ports[2] != 56001)
@@ -101,13 +108,13 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 }
             }) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(enabled = !saving, onClick = onClose) { Text("Отмена") } },
+        dismissButton = { OutlinedButton(enabled = !saving, shape = CircleShape, onClick = onClose) { Text("Отмена") } },
     )
 }
 
 @Composable
 private fun ServerField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier.fillMaxWidth(), secret: Boolean = false) {
-    OutlinedTextField(value, onChange, modifier = modifier, label = { Text(label) }, singleLine = true,
+    OutlinedTextField(value, onChange, modifier = modifier, label = { Text(label, maxLines = 1) }, singleLine = true, shape = CircleShape,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 
@@ -119,7 +126,7 @@ internal fun ServerInstallDialog(server: ManagedServer, uninstall: Boolean = fal
     val otherDeploy by DeployManager.isDeploying.collectAsStateWithLifecycle()
     var outcome by remember { mutableStateOf<DeployOutcome?>(null) }
     BackHandler(enabled = progress) {}
-    AlertDialog(
+    MrttDialog(
         onDismissRequest = { if (!progress) onClose() },
         title = { Text(if (uninstall) "Удаление MRTT" else "Установка MRTT") },
         text = {

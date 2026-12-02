@@ -22,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -71,12 +73,15 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
     val ready = profileId.isNotBlank() && endpoint.isNotBlank()
     var bindingDialog by remember(profileId, endpoint) { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    val bindings by produceState<ProfileTurnBindings?>(null, profileId, endpoint, revision) {
-        value = null
-        value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).options(profileId, endpoint) }.getOrNull() }
+    val bindingResult by key(profileId, endpoint) {
+        produceState<Result<ProfileTurnBindings?>?>(null, revision) {
+            value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).storedOptions(profileId, endpoint) } }
+        }
     }
-    val binding = bindings?.active
+    val bindings = bindingResult?.getOrNull()
+    val binding = bindings?.takeIf { it.serverSelected }?.active
     val provider = binding?.provider ?: "vk"
+    val bindingMatches = bindings?.active?.peer == endpoint
     var message by remember { mutableStateOf("") }
     var loginBusy by remember { mutableStateOf(false) }
     var checking by remember(profileId, endpoint) { mutableStateOf(false) }
@@ -100,16 +105,42 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                                 val changed = withContext(Dispatchers.IO) {
                                     runCatching { TurnBindings(context).select(profileId, endpoint, id) }.getOrDefault(false)
                                 }
-                                if (changed) revision++ else bindingDialog = id
+                                if (changed) {
+                                    message = ""
+                                    revision++
+                                } else message = "В этом профиле нет доступа ${id.uppercase()} на текущий адрес. Импортируйте ссылку от владельца."
                             }
                         },
                     )
                 }
             }
-            Text("Выберите транспорт для подключения.", style = MaterialTheme.typography.bodySmall,
+            Text("Аккаунт для подключения", style = MaterialTheme.typography.labelLarge)
+            ConnectionModeSwitch(
+                options = listOf(ConnectionModeOption("own", "Свой аккаунт"), ConnectionModeOption("server", "Серверная привязка")),
+                selected = if (binding == null) "own" else "server",
+                enabled = enabled && bindingResult != null,
+                onSelect = { source ->
+                    if (!ready) onOpenProfiles() else scope.launch {
+                        val changed = withContext(Dispatchers.IO) {
+                            runCatching { TurnBindings(context).selectSource(profileId, endpoint, source == "server") }.getOrDefault(false)
+                        }
+                        if (changed) {
+                            message = ""
+                            revision++
+                        } else message = "Серверный доступ берётся из ссылки MRTT для текущего адреса. Импортируйте её во вкладке «Профили»."
+                    }
+                },
+            )
+            Text(when {
+                bindingResult == null -> "Читаем параметры профиля…"
+                bindingResult?.isFailure == true -> "Не удалось прочитать привязку. Импортируйте ссылку повторно."
+                binding != null && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
+                binding == null -> "Свой аккаунт VK. Серверный доступ берётся из ссылки профиля."
+                else -> "Используется ${binding.provider.uppercase()} из ссылки профиля."
+            }, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             bindings?.grants.orEmpty().forEach { grant ->
-                TextButton(enabled = enabled && !checking, onClick = {
+                TextButton(enabled = enabled && bindingMatches && !checking, onClick = {
                     val id = profileId
                     scope.launch {
                         checking = true
@@ -191,7 +222,7 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                 Text("Мощность", style = MaterialTheme.typography.titleMedium)
                 Text((binding?.workers ?: power.roundToInt()).toString(), fontWeight = FontWeight.Bold)
             }
-            Slider(value = binding?.workers?.toFloat() ?: power, onValueChange = { power = it }, valueRange = 1f..100f,
+            WorkerSlider(value = binding?.workers?.toFloat() ?: power, onValueChange = { power = it },
                 enabled = enabled && binding == null,
                 onValueChangeFinished = {
                     val target = power.roundToInt()
@@ -217,6 +248,35 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
             revision++
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkerSlider(value: Float, onValueChange: (Float) -> Unit, enabled: Boolean, onValueChangeFinished: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fill = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = 1f..100f,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        thumb = {
+            Box(Modifier.size(18.dp).background(fill, CircleShape).padding(2.dp)
+                .background(colors.surfaceContainer, CircleShape))
+        },
+        track = { state ->
+            Box(Modifier.fillMaxWidth().height(5.dp).drawBehind {
+                val radius = CornerRadius(size.height / 2f)
+                val fraction = ((state.value - 1f) / 99f).coerceIn(0f, 1f)
+                val width = size.width * fraction
+                drawRoundRect(colors.onSurface.copy(alpha = .14f), cornerRadius = radius)
+                drawRoundRect(fill, topLeft = androidx.compose.ui.geometry.Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f, 0f),
+                    size = Size(width, size.height), cornerRadius = radius)
+            })
+        },
+    )
 }
 
 @Composable
@@ -251,7 +311,10 @@ private fun MrttChoice(
                 }
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+                shape = MaterialTheme.shapes.small,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp) {
                 options.forEach { (value, label) ->
                     DropdownMenuItem(text = { Text(label, fontWeight = if (value == selected) FontWeight.Bold else FontWeight.Normal) },
                         onClick = { expanded = false; if (value != selected) onSelect(value) })
@@ -392,8 +455,8 @@ internal fun MrttQuickSettings(store: SettingsStore, themeMode: String, onThemeC
     val palette by store.themePalette.collectAsStateWithLifecycle(initialValue = "mrtt")
     val dynamic by store.isDynamicColor.collectAsStateWithLifecycle(initialValue = false)
     val role by store.interfaceRole.collectAsStateWithLifecycle(initialValue = "admin")
-    AlertDialog(onDismissRequest = onClose, title = { Text("Настройки") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+    MrttDialog(onDismissRequest = onClose, title = { Text("Настройки", fontWeight = FontWeight.Bold) }, text = {
+        Column {
             MrttChoice("Оформление", themeMode, listOf("system" to "Системное", "light" to "Светлое", "dark" to "Тёмное"), onSelect = onThemeChange)
             MrttChoice("Палитра", palette, listOf("mrtt" to "MRTT", "indigo" to "Индиго", "forest" to "Лес", "espresso" to "Эспрессо")) {
                 scope.launch { store.saveThemePalette(it) }
