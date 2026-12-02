@@ -656,9 +656,7 @@ object TunnelManager {
                 val env = pb.environment()
                 env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
                 if (binding != null) {
-                    env["MRTT_BINDING_PROVIDER"] = binding.provider
-                    env["MRTT_BINDING_URL"] = binding.endpoint
-                    env["MRTT_BINDING_GRANT"] = binding.grant
+                    binding.applyTo(env)
                 }
 
                 process = pb.start()

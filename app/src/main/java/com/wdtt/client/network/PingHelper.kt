@@ -14,6 +14,7 @@ import java.io.InputStreamReader
 object PingHelper {
     val pingResults = androidx.compose.runtime.mutableStateMapOf<String, Long>()
     val pingingState = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    private val vkPingMutex = kotlinx.coroutines.sync.Mutex()
 
     /**
      * Executes a ping command via the proxy-turn-vk Go binary in -ping-only mode.
@@ -22,6 +23,7 @@ object PingHelper {
     suspend fun measurePing(context: android.content.Context, profile: ConnectionProfile): Long = withContext(Dispatchers.IO) {
         android.util.Log.d("PingHelper", "=== Starting ping for profile: ${profile.id} peer=${profile.peer} ===")
         var process: Process? = null
+        var credsFile: java.io.File? = null
         try {
             val binaryPath = context.applicationInfo.nativeLibraryDir + "/libclient.so"
             val binaryFile = java.io.File(binaryPath)
@@ -31,41 +33,43 @@ object PingHelper {
             }
             android.util.Log.d("PingHelper", "Binary exists: ${binaryFile.canExecute()}")
 
-            // We use the first hash if there are multiple
-            android.util.Log.d("PingHelper", "Raw vkHashes: '${profile.vkHashes}' (len=${profile.vkHashes.length})")
-            val parts = profile.vkHashes.split(Regex("[,\\s\\n]+"))
-            android.util.Log.d("PingHelper", "Split parts: $parts")
-            val firstHash = parts.firstOrNull { it.isNotBlank() } ?: ""
-            if (firstHash.isBlank()) {
-                android.util.Log.e("PingHelper", "No valid hash found in vkHashes='${profile.vkHashes}'")
-                return@withContext -1L
-            }
-            android.util.Log.d("PingHelper", "Hash: ${firstHash.take(8)}... Peer: ${profile.peer}")
-
             val store = SettingsStore(context)
             val manualPorts = store.manualPortsEnabled.first()
             val defaultPort = if (manualPorts) store.serverDtlsPort.first() else 56000
             val peerWithPort = PeerAddress.ensurePort(profile.peer, defaultPort)
+            val binding = TurnBindings(context).forProfile(profile.id, peerWithPort)
 
             val goDnsArg = store.resolveGoDnsArg()
             val cmd = mutableListOf(
                 binaryPath,
                 "-ping-only",
                 "-peer", peerWithPort,
-                "-vk", firstHash,
                 "-password", profile.password,
                 "-go-dns", goDnsArg,
             )
+            if (binding == null) {
+                if (!vkPingMutex.tryLock()) return@withContext -1L
+                try {
+                    if (TunnelManager.running.value || TunnelManager.isConnecting.value) return@withContext -1L
+                    val hash = VkCallHashGenerator.generateHashes(context, 1).getOrThrow().first()
+                    val credentials = VkAuthWebViewManager.authenticate(context, hash).getOrThrow()
+                    val file = VkAuthWebViewManager.writeCredsFile(context, mapOf(hash to credentials), temporary = true)
+                    credsFile = file
+                    cmd += listOf("-vk", hash, "-vk-creds-file", file.absolutePath)
+                } finally {
+                    vkPingMutex.unlock()
+                }
+            }
             NetworkDns.current(context).takeIf { it.isNotEmpty() }?.let {
                 cmd += listOf("-dns-fallback", it.joinToString(","))
             }
-            android.util.Log.d("PingHelper", "Command: ${cmd.joinToString(" ") { if (it == profile.password) "***" else it }}")
 
             val processBuilder = ProcessBuilder(cmd)
             processBuilder.directory(context.filesDir)
             processBuilder.redirectErrorStream(true) // Merge stderr into stdout
             val env = processBuilder.environment()
             env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+            binding?.applyTo(env)
 
             val pingProcess = processBuilder.start()
             process = pingProcess
@@ -94,7 +98,7 @@ object PingHelper {
             // Wait for process with timeout
             var exitVal = -1
             try {
-                withTimeout(20000L) { // 20 seconds - enough for VK cred fetch + DTLS handshake
+                withTimeout(45_000L) {
                     while (pingProcess.isAlive) {
                         delay(100)
                     }
@@ -104,7 +108,7 @@ object PingHelper {
                 delay(200)
             } catch (e: TimeoutCancellationException) {
                 pingProcess.destroyForcibly()
-                android.util.Log.e("PingHelper", "Ping process timed out after 20s")
+                android.util.Log.e("PingHelper", "Ping process timed out after 45s")
             }
 
             android.util.Log.d("PingHelper", "Process finished: exitVal=$exitVal timeMs=$timeMs")
@@ -118,6 +122,7 @@ object PingHelper {
             android.util.Log.e("PingHelper", "Exception during ping", e)
         } finally {
             process?.takeIf { it.isAlive }?.destroyForcibly()
+            credsFile?.delete()
         }
         return@withContext -1L
     }

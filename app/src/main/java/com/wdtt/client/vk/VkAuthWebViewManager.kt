@@ -707,7 +707,7 @@ object VkAuthWebViewManager {
         return out
     }
 
-    fun writeCredsFile(context: Context, credsByHash: Map<String, VkTurnCreds>): File {
+    fun writeCredsFile(context: Context, credsByHash: Map<String, VkTurnCreds>, temporary: Boolean = false): File {
         val root = JSONObject()
         val hashes = JSONObject()
         credsByHash.forEach { (hash, creds) ->
@@ -718,7 +718,8 @@ object VkAuthWebViewManager {
             hashes.put(hash, entry)
         }
         root.put("hashes", hashes)
-        val file = File(context.filesDir, "vk_turn_creds.json")
+        val file = if (temporary) File.createTempFile("vk-ping-", ".json", context.cacheDir)
+            else File(context.filesDir, "vk_turn_creds.json")
         file.writeText(root.toString())
         return file
     }

@@ -13,6 +13,12 @@ internal class TurnBindingConfig private constructor(
 ) {
     val label: String get() = if (provider == "max") "Серверная привязка MAX" else "Серверная привязка VK"
 
+    fun applyTo(environment: MutableMap<String, String>) {
+        environment["MRTT_BINDING_PROVIDER"] = provider
+        environment["MRTT_BINDING_URL"] = endpoint
+        environment["MRTT_BINDING_GRANT"] = grant
+    }
+
     companion object {
         fun parse(text: String): TurnBindingConfig {
             require(text.length <= 4096)
