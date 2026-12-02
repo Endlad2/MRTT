@@ -45,6 +45,9 @@ object PingHelper {
             val cmd = mutableListOf(
                 binaryPath,
                 "-ping-only",
+                "-mode", "rawtun",
+                "-native-srtp", store.nativeSrtpMode.first(),
+                "-turn-transport", store.turnTransport.first(),
                 "-peer", peerWithPort,
                 "-password", profile.password,
                 "-go-dns", goDnsArg,

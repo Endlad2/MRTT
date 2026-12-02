@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math/rand"
 	"net"
@@ -224,6 +225,7 @@ func WorkerGroup(
 			shouldGetConfig := getConfig
 			attempt := 0
 			quotaStreak := 0 // сколько раз подряд VK ответил «квота исчерпана»
+			workerTransport := *tp
 
 			for {
 				if ctx.Err() != nil {
@@ -245,7 +247,7 @@ func WorkerGroup(
 				credsMu.RUnlock()
 
 				sessStarted := time.Now()
-				configDelivered, sessErr := RunSession(ctx, tp, peer, d, localPort,
+				configDelivered, sessErr := RunSession(ctx, &workerTransport, peer, d, localPort,
 					getConf, cc, wid, &credsSnapshot, deviceID, password, stats, allocateTicker.C)
 
 				quotaRetry := false
@@ -263,6 +265,11 @@ func WorkerGroup(
 						return
 					}
 					errStr := sessErr.Error()
+					if workerTransport.NativeSRTP == "auto" && errors.Is(sessErr, errDTLSHandshake) {
+						workerTransport.NativeSRTP = "wrap"
+						log.Printf("[ВОРКЕР #%d] Авто: переподключение через WRAP-SRTP", wid)
+						continue
+					}
 					errStrLower := strings.ToLower(errStr)
 					fastRetry = strings.Contains(errStrLower, "broken pipe") ||
 						strings.Contains(errStrLower, "connection reset by peer") ||
@@ -410,7 +417,8 @@ type TurnParams struct {
 	NoDTLS bool
 	// RawMode: raw-IP без WireGuard (см. server/main.go -listen-raw, handleConnRaw).
 	// Подразумевает NoDTLS — сервер на -listen-raw DTLS не понимает.
-	RawMode bool
+	RawMode    bool
+	NativeSRTP string
 	// Transport: как подключаться к TURN-relay VK — udp или tcp (см.
 	// turn_endpoint.go). На некоторых сетях (замечено на Ростелекоме) UDP до
 	// TURN душится провайдером агрессивнее, чем TCP на тот же relay.

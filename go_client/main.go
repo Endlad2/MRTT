@@ -189,6 +189,7 @@ func main() {
 	socksUser := flag.String("socks-user", "", "логин SOCKS5")
 	socksPass := flag.String("socks-pass", "", "пароль SOCKS5")
 	noDTLS := flag.Bool("notls", false, "прямой режим: RTP-obfs AEAD без DTLS поверх TURN (нужен сервер с -listen-direct)")
+	nativeSRTP := flag.String("native-srtp", "", "режим нового MRTT raw-IP: auto, dtls или wrap")
 	turnTCP := flag.Bool("turn-tcp", false, "то же, что -turn-transport tcp (оставлено для совместимости)")
 	turnTransport := flag.String("turn-transport", "", "транспорт до TURN-relay VK: udp или tcp (по умолчанию udp, или tcp при -turn-tcp)")
 	tunFdSock := flag.String("tun-fd-sock", "", "unix-сокет для получения TUN fd от Android (только -mode rawtun)")
@@ -220,6 +221,10 @@ func main() {
 		log.Fatal("[TURN] Серверная привязка несовместима с переопределением TURN или проверкой VK-хешей")
 	}
 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
+	if *nativeSRTP != "" && (activeConnMode != "rawtun" ||
+		(*nativeSRTP != "auto" && *nativeSRTP != "dtls" && *nativeSRTP != "wrap")) {
+		log.Fatal("-native-srtp требует -mode rawtun и значение auto, dtls или wrap")
+	}
 	if activeConnMode != "socks" && activeConnMode != "rawtun" {
 		activeConnMode = "vpn"
 	}
@@ -304,14 +309,15 @@ func main() {
 	}
 
 	tp := &TurnParams{
-		Hosts:     parseTurnHosts(*host),
-		Port:      *port,
-		Hashes:    hashes,
-		WrapKey:   wrapKey,
-		ObfsMode:  normalizeObfsMode(*obfsMode),
-		NoDTLS:    *noDTLS,
-		RawMode:   activeConnMode == "rawtun",
-		Transport: activeTurnTransport,
+		Hosts:      parseTurnHosts(*host),
+		Port:       *port,
+		Hashes:     hashes,
+		WrapKey:    wrapKey,
+		ObfsMode:   normalizeObfsMode(*obfsMode),
+		NoDTLS:     *noDTLS,
+		RawMode:    activeConnMode == "rawtun",
+		NativeSRTP: *nativeSRTP,
+		Transport:  activeTurnTransport,
 	}
 
 	diagCfg := &diagConfig{
@@ -363,6 +369,11 @@ func main() {
 			}
 			creds := &Credentials{User: user, Pass: pass, TurnURLs: turnURLs, CacheStreamID: 999}
 			rtt, err := RunPing(ctx, tp, peer, creds)
+			if err != nil && tp.NativeSRTP == "auto" && ctx.Err() == nil {
+				wrap := *tp
+				wrap.NativeSRTP = "wrap"
+				rtt, err = RunPing(ctx, &wrap, peer, creds)
+			}
 			if err != nil {
 				lastErr = fmt.Errorf("RunPing hash %d: %v", i, err)
 				continue
@@ -460,7 +471,7 @@ func main() {
 
 			if strings.HasPrefix(rawConf, "RAWCONF:") {
 				parts := strings.Split(strings.TrimPrefix(rawConf, "RAWCONF:"), "|")
-				if len(parts) != 3 {
+				if len(parts) != 3 && len(parts) != 4 {
 					log.Printf("[RAW] Некорректный RAWCONF: %q", rawConf)
 					return
 				}
@@ -470,6 +481,9 @@ func main() {
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("IP = %s", ip))
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("DNS = %s", dnsCSV))
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("MTU = %s", mtuStr))
+				if len(parts) == 4 {
+					fmt.Printf("║ ROUTING = %s ║\n", parts[3])
+				}
 				fmt.Println("╚══════════════════════════════════════╝")
 
 				if *tunFdSock == "" {

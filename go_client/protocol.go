@@ -100,49 +100,69 @@ func SendAuth(conn net.Conn, deviceID, password string) error {
 // (без WireGuard) — сервер отвечает "RAWCONF:ip|dns|mtu" (см. server/raw.go
 // handleConnRaw). ip пусто на первый вызов, если сервер ещё не назначил его.
 func RequestRawConfig(conn net.Conn, deviceID, password string) (ip, dnsCSV string, mtu int, err error) {
+	ip, dnsCSV, mtu, _, err = requestRawConfig(conn, deviceID, password, false)
+	return
+}
+
+func requestRawConfig(conn net.Conn, deviceID, password string, routing bool) (ip, dnsCSV string, mtu int, rule string, err error) {
 	payload := fmt.Sprintf("GETCONF_RAW:%s|%s", deviceID, password)
+	if routing {
+		payload += "|app-routing2"
+	}
 	if _, err = conn.Write([]byte(payload)); err != nil {
-		return "", "", 0, fmt.Errorf("отправка GETCONF_RAW: %w", err)
+		return "", "", 0, "", fmt.Errorf("отправка GETCONF_RAW: %w", err)
 	}
 
 	b := make([]byte, 4096)
 	if err = conn.SetReadDeadline(time.Now().Add(45 * time.Second)); err != nil {
-		return "", "", 0, fmt.Errorf("установка дедлайна: %w", err)
+		return "", "", 0, "", fmt.Errorf("установка дедлайна: %w", err)
 	}
 	n, readErr := conn.Read(b)
-	_ = conn.SetReadDeadline(time.Time{})
+	defer conn.SetReadDeadline(time.Time{})
 	if readErr != nil {
-		return "", "", 0, fmt.Errorf("чтение ответа RAWCONF: %w", readErr)
+		return "", "", 0, "", fmt.Errorf("чтение ответа RAWCONF: %w", readErr)
 	}
 
 	resp := string(b[:n])
+	if routing && strings.HasPrefix(resp, "WGCONF2|") {
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return "", "", 0, "", err
+		}
+		resp, err = readClientConfig(conn, b, resp)
+		if err != nil {
+			return "", "", 0, "", err
+		}
+	}
 	if resp == "NOCONF" {
-		return "", "", 0, nil
+		return "", "", 0, "", nil
 	}
 	if strings.HasPrefix(resp, "DENIED:") {
 		reason := strings.TrimPrefix(resp, "DENIED:")
 		switch reason {
 		case "wrong_password":
-			return "", "", 0, fmt.Errorf("FATAL_AUTH: неверный пароль подключения")
+			return "", "", 0, "", fmt.Errorf("FATAL_AUTH: неверный пароль подключения")
 		case "expired":
-			return "", "", 0, fmt.Errorf("FATAL_AUTH: срок действия пароля истёк")
+			return "", "", 0, "", fmt.Errorf("FATAL_AUTH: срок действия пароля истёк")
 		case "device_mismatch":
-			return "", "", 0, fmt.Errorf("FATAL_AUTH: пароль привязан к другому устройству")
+			return "", "", 0, "", fmt.Errorf("FATAL_AUTH: пароль привязан к другому устройству")
 		default:
-			return "", "", 0, fmt.Errorf("FATAL_AUTH: доступ запрещён (%s)", reason)
+			return "", "", 0, "", fmt.Errorf("FATAL_AUTH: доступ запрещён (%s)", reason)
 		}
 	}
 	if !strings.HasPrefix(resp, "RAWCONF:") {
-		return "", "", 0, fmt.Errorf("неожиданный ответ RAWCONF: %q", resp)
+		return "", "", 0, "", fmt.Errorf("неожиданный ответ RAWCONF: %q", resp)
 	}
 
 	parts := strings.Split(strings.TrimPrefix(resp, "RAWCONF:"), "|")
-	if len(parts) != 3 {
-		return "", "", 0, fmt.Errorf("некорректный формат RAWCONF: %q", resp)
+	if len(parts) != 3 && !(routing && len(parts) == 4) {
+		return "", "", 0, "", fmt.Errorf("некорректный формат RAWCONF")
 	}
 	mtuVal, convErr := strconv.Atoi(strings.TrimSpace(parts[2]))
 	if convErr != nil {
-		return "", "", 0, fmt.Errorf("некорректный MTU в RAWCONF: %q", parts[2])
+		return "", "", 0, "", fmt.Errorf("некорректный MTU в RAWCONF: %q", parts[2])
 	}
-	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), mtuVal, nil
+	if len(parts) == 4 {
+		rule = parts[3]
+	}
+	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), mtuVal, rule, nil
 }

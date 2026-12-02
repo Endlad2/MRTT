@@ -314,6 +314,8 @@ type diagConfig struct {
 
 func diagTargetListener(tp *TurnParams) string {
 	switch {
+	case tp.NativeSRTP != "":
+		return "dtls" // Both native modes use the server's primary port.
 	case tp.RawMode:
 		return "raw"
 	case tp.NoDTLS:

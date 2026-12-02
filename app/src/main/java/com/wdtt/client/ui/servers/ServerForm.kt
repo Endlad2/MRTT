@@ -44,12 +44,11 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
     )
     var form by remember(serverId) { mutableStateOf(initial) }
     var udp by remember(serverId) { mutableStateOf(initial.dtlsPort.toString()) }
-    var wg by remember(serverId) { mutableStateOf(initial.wgPort.toString()) }
     var advanced by remember(serverId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    val ports = listOf(form.sshPort, udp, wg).map { it.toIntOrNull() ?: 0 }
+    val ports = listOf(form.sshPort, udp).map { it.toIntOrNull() ?: 0 }
     val valid = form.ip.isNotBlank() && form.sshLogin.isNotBlank() &&
-        ports.all { it in 1..65535 } && ports[1] != ports[2] &&
+        ports.all { it in 1..65535 } &&
         form.adminPassword.length in 1..256 && form.adminPassword.trim() == form.adminPassword &&
         form.adminPassword.none { it == '|' || it.isISOControl() } &&
         (if (form.sshUseKey) form.sshPrivateKey.isNotBlank() else form.sshPassword.isNotEmpty())
@@ -79,7 +78,6 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 TextButton(onClick = { advanced = !advanced }) { Text("Дополнительные параметры") }
                 AnimatedVisibility(advanced, enter = expandVertically(), exit = shrinkVertically()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ServerField(wg, { wg = it.filter(Char::isDigit).take(5) }, "Порт WireGuard")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
                         ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
@@ -91,8 +89,7 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
         confirmButton = {
             Button(enabled = valid && !saving, shape = CircleShape, onClick = {
                 saving = true
-                val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], wgPort = ports[2],
-                    manualPortsEnabled = initial.manualPortsEnabled || ports[1] != 56000 || ports[2] != 56001)
+                val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], manualPortsEnabled = ports[1] != 56000)
                 scope.launch {
                     try {
                         val id = if (serverId == null) store.addServer(updated).id else {

@@ -179,8 +179,11 @@ check_install_inputs() {
         log_warn "На VPS запущен MRTT 1.0. Новое ядро требует отдельной установки. Старый сервис не будет остановлен автоматически."
     fi
     check_listener udp "$DTLS_PORT" "$old_pid"
+    if [ -f /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf ] &&
+        grep -Eq 'guard wdtt0([[:space:]]|$)' /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf; then
+        die "Сначала отключите прежний каскад. После обновления настройте его для нового MRTT UDP."
+    fi
     check_listener tcp "$DTLS_PORT" "$old_pid"
-    check_listener udp "$WG_PORT" "$old_pid"
     check_listener tcp "$ADMIN_PORT" "$old_pid"
     [ -z "$DIRECT_PORT" ] || check_listener udp "$DIRECT_PORT" "$old_pid"
     [ -z "$RAW_PORT" ] || check_listener udp "$RAW_PORT" "$old_pid"
@@ -321,17 +324,18 @@ fw_add_input_udp_range() {
 }
 
 fw_add_forward() {
+    local tunnel_iface="$1"
     case "$FW_BACKEND" in
         iptables)
-            iptables -C FORWARD -i "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || \
-                iptables -I FORWARD -i "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -C FORWARD -o "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || \
-                iptables -I FORWARD -o "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
+            iptables -C FORWARD -i "$tunnel_iface" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || \
+                iptables -I FORWARD -i "$tunnel_iface" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
+            iptables -C FORWARD -o "$tunnel_iface" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || \
+                iptables -I FORWARD -o "$tunnel_iface" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
             ;;
         nft)
             ensure_nft_wdtt
-            nft add rule inet wdtt forward iifname "$WDTT_IFACE" accept 2>/dev/null || true
-            nft add rule inet wdtt forward oifname "$WDTT_IFACE" accept 2>/dev/null || true
+            nft add rule inet wdtt forward iifname "$tunnel_iface" accept 2>/dev/null || true
+            nft add rule inet wdtt forward oifname "$tunnel_iface" accept 2>/dev/null || true
             ;;
         none) ;;
     esac
@@ -471,7 +475,6 @@ setup_nat_and_firewall() {
     # === WDTT порты ===
     fw_add_input_udp "$DTLS_PORT"   # 56000 — DTLS сервер
     fw_add_input_tcp "$DTLS_PORT"   # 56000 — API (TCP)
-    fw_restrict_wg_to_loopback
     fw_add_input_tcp "$ADMIN_PORT"
     fw_add_input_tcp "$SSH_PORT"    # SSH порт, указанный пользователем в приложении
     if [ -n "$DIRECT_PORT" ]; then
@@ -482,21 +485,14 @@ setup_nat_and_firewall() {
     fi
 
     # === Forward ===
-    fw_add_forward
-
-    # === NAT: MASQUERADE для подсети WireGuard ===
-    fw_add_masquerade "$iface" "10.66.0.0/16"
-    
-    # === MSS Clamping для исправления MTU (DonationAlerts / Cloudflare) ===
-    fw_add_mss_clamping "10.66.0.0/16"
+    fw_add_forward wdttraw0
 
     if [ "$FW_BACKEND" = "none" ]; then
         echo "⚠ NAT не настроен автоматически: firewall-бэкенд отсутствует"
     else
-        echo "✓ NAT: MASQUERADE на $iface для 10.66.0.0/16"
+        echo "✓ NAT подсети MRTT настраивает сервер при запуске"
     fi
-    echo "✓ Порты: ${DTLS_PORT}/udp(DTLS), ${WG_PORT}/udp(WG), ${SSH_PORT}/tcp(SSH)"
-    echo "✓ TCP MSS Clamping включен"
+    echo "✓ Порты: ${DTLS_PORT}/udp(MRTT), ${SSH_PORT}/tcp(SSH)"
 }
 
 # ─── Установка бинарника wdtt-server ──────────────────────────────────────────
@@ -593,7 +589,7 @@ Wants=network-online.target
 Type=simple
 ExecStartPre=-/usr/bin/env bash -c "ip link show ${WDTT_IFACE} >/dev/null 2>&1 && ip link del ${WDTT_IFACE} 2>/dev/null || true"
 ExecStartPre=-/usr/bin/env bash -c "if command -v iptables >/dev/null 2>&1; then iptables -C INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT 2>/dev/null || iptables -I INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT; iptables -C INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP 2>/dev/null || iptables -I INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP; iptables -C INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; ${direct_fw_rule}${raw_fw_rule}fi"
-ExecStart=/usr/local/bin/wdtt-server -listen 0.0.0.0:${DTLS_PORT} -wg-port ${WG_PORT} -config-dir ${WDTT_CONFIG_DIR} -password-file ${WDTT_CONFIG_DIR}/main.password ${admin_exec_arg} ${bot_exec_arg} -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${WDTT_CONFIG_DIR}/admin.token -admin-cert ${WDTT_CONFIG_DIR}/admin.crt -admin-key ${WDTT_CONFIG_DIR}/admin.key ${direct_exec_arg} ${raw_exec_arg} ${binding_exec_arg}
+ExecStart=/usr/local/bin/wdtt-server -native-only -listen 0.0.0.0:${DTLS_PORT} -config-dir ${WDTT_CONFIG_DIR} -password-file ${WDTT_CONFIG_DIR}/main.password ${admin_exec_arg} ${bot_exec_arg} -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${WDTT_CONFIG_DIR}/admin.token -admin-cert ${WDTT_CONFIG_DIR}/admin.crt -admin-key ${WDTT_CONFIG_DIR}/admin.key ${raw_exec_arg} ${binding_exec_arg}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -635,7 +631,6 @@ start_wdtt() {
         echo "WDTT_DEPLOY_OK"
         echo "   NAT:  MASQUERADE (стандартный)"
         echo "   DTLS: порт ${DTLS_PORT}"
-        echo "   WG:   порт ${WG_PORT}"
         echo "   SSH:  порт ${SSH_PORT}"
     else
         echo "⚠️ Сервис wdtt не запустился. Статус: $status"

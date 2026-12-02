@@ -51,6 +51,7 @@ class SettingsStore(context: Context) {
         private val SERVER_WG_PORT = intPreferencesKey("server_wg_port")
         /** Экспериментально: RTP-obfs AEAD без DTLS (на сервере нужен -listen-direct). */
         private val NO_DTLS_ENABLED = booleanPreferencesKey("no_dtls_enabled")
+        private val SRTP_MODE = stringPreferencesKey("srtp_mode")
         private val SERVER_DIRECT_PORT = intPreferencesKey("server_direct_port")
         /** Порт сервера для raw-IP режима (на сервере нужен -listen-raw). */
         private val SERVER_RAW_PORT = intPreferencesKey("server_raw_port")
@@ -367,24 +368,34 @@ class SettingsStore(context: Context) {
     internal data class TransportScreenState(
         val profileId: String = "",
         val endpoint: String = "",
-        val mode: String = CONNECTION_MODE_VPN,
-        val direct: Boolean = false,
+        val srtp: String = "auto",
         val turn: String = TURN_TRANSPORT_TCP,
         val workers: Int = 9,
     )
 
+    private fun readSrtpMode(prefs: androidx.datastore.preferences.core.Preferences): String = when (prefs[SRTP_MODE]) {
+        "wrap", "wrap-srtp" -> "wrap"
+        "dtls", "dtls-srtp" -> "dtls"
+        else -> "auto"
+    }
+
+    internal val nativeSrtpMode = dataStore.data.map(::readSrtpMode)
+
+    internal suspend fun saveNativeSrtpMode(mode: String) {
+        require(mode in setOf("auto", "dtls", "wrap"))
+        dataStore.edit { it[SRTP_MODE] = mode }
+    }
+
+    internal suspend fun saveNativePort(port: Int) {
+        require(port in 1..65535)
+        dataStore.edit { it[SERVER_DTLS_PORT] = port }
+    }
+
     internal val transportScreenState = dataStore.data.map { prefs ->
         val peer = prefs[PEER].orEmpty()
-        val mode = normalizeConnectionMode(prefs[CONNECTION_MODE])
-        val direct = prefs[NO_DTLS_ENABLED] ?: false
         val manual = prefs[MANUAL_PORTS_ENABLED] ?: false
-        val endpoint = when {
-            peer.isBlank() -> ""
-            mode == CONNECTION_MODE_RAWTUN -> PeerAddress.withPort(peer, if (manual) prefs[SERVER_RAW_PORT] ?: 56003 else 56003)
-            direct -> PeerAddress.withPort(peer, if (manual) prefs[SERVER_DIRECT_PORT] ?: 56002 else 56002)
-            else -> PeerAddress.ensurePort(peer, if (manual) prefs[SERVER_DTLS_PORT] ?: 56000 else 56000)
-        }
-        TransportScreenState(prefs[CURRENT_PROFILE_ID].orEmpty(), endpoint, mode, direct,
+        val endpoint = if (peer.isBlank()) "" else PeerAddress.ensurePort(peer, if (manual) prefs[SERVER_DTLS_PORT] ?: 56000 else 56000)
+        TransportScreenState(prefs[CURRENT_PROFILE_ID].orEmpty(), endpoint, readSrtpMode(prefs),
             prefs[TURN_TRANSPORT]?.let(::normalizeTurnTransport)
                 ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP,
             prefs[WORKERS_PER_HASH] ?: 9)

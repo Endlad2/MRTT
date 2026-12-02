@@ -423,7 +423,7 @@ private fun ServerOverviewScreen(
                     }
                     if (server.manualPortsEnabled) {
                         Text(
-                            "DTLS ${server.dtlsPort}  ·  WireGuard ${server.wgPort}",
+                            "UDP ${server.dtlsPort}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

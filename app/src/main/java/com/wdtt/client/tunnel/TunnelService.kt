@@ -82,27 +82,11 @@ class TunnelService : Service() {
                         SettingsStore.awaitMigrations(appContext)
                         val basePeer = intent.getStringExtra("peer")?.takeIf { it.isNotEmpty() } ?: store.peer.first()
                         val manualPortsEnabled = store.manualPortsEnabled.first()
-                        val connectionMode = SettingsStore.normalizeConnectionMode(
-                            intent.getStringExtra("connection_mode")?.takeIf { it.isNotEmpty() }
-                                ?: store.connectionMode.first()
-                        )
-                        val isRawTun = connectionMode == SettingsStore.CONNECTION_MODE_RAWTUN
+                        val connectionMode = SettingsStore.CONNECTION_MODE_RAWTUN
                         val serverDtlsPort = if (manualPortsEnabled) store.serverDtlsPort.first() else 56000
-                        // Raw и так всегда без DTLS (инвариант архитектуры, не опция) — если этот
-                        // переключатель читать безусловно, сохранённое значение от классического
-                        // VPN-режима "утекает" в rawtun: лишний -notls в cmd и лишняя плашка
-                        // "[СЕТЬ] Транспорт: без DTLS" на экране логов при активном Raw.
-                        val noDtlsEnabled = !isRawTun && store.noDtlsEnabled.first()
                         val serverDirectPort = if (manualPortsEnabled) store.serverDirectPort.first() else 56002
                         val serverRawPort = if (manualPortsEnabled) store.serverRawPort.first() else 56003
-                        val effectiveServerPort = when {
-                            isRawTun -> serverRawPort
-                            noDtlsEnabled -> serverDirectPort
-                            else -> serverDtlsPort
-                        }
-                        val peerWithPort = if (basePeer.isBlank()) basePeer
-                            else if (isRawTun || noDtlsEnabled) PeerAddress.withPort(basePeer, effectiveServerPort)
-                            else PeerAddress.ensurePort(basePeer, effectiveServerPort)
+                        val peerWithPort = if (basePeer.isBlank()) basePeer else PeerAddress.ensurePort(basePeer, serverDtlsPort)
                         val vkAnonPath = SettingsStore.normalizeVkAnonPath(
                             intent.getStringExtra("vk_anon_path")?.takeIf { it.isNotEmpty() }
                                 ?: store.vkAnonPath.first()
@@ -148,7 +132,7 @@ class TunnelService : Service() {
                             socksAuthEnabled = socksAuthEnabled,
                             socksUsername = socksUsername,
                             socksPassword = socksPassword,
-                            noDtls = noDtlsEnabled,
+                            nativeSrtp = store.nativeSrtpMode.first(),
                             turnTransport = store.turnTransport.first(),
                             turnHosts = store.turnHosts.first(),
                             detailedLogs = store.detailedLogs.first(),
@@ -169,7 +153,6 @@ class TunnelService : Service() {
                 }
             }
             "STOP" -> stopTunnel()
-            "SWITCH_MODE" -> switchMode(intent.getStringExtra("connection_mode"))
             "DEPLOY_START" -> {
                 val notification = createNotification("Установка на сервер...", "DEPLOY_CANCEL", "Отменить")
                 startPersistentForeground(notification)
@@ -202,20 +185,10 @@ class TunnelService : Service() {
                 SettingsStore.awaitMigrations(appContext)
                 val basePeer = store.peer.first()
                 val manualPortsEnabled = store.manualPortsEnabled.first()
-                val connectionModeRestore = SettingsStore.normalizeConnectionMode(store.connectionMode.first())
-                val isRawTunRestore = connectionModeRestore == SettingsStore.CONNECTION_MODE_RAWTUN
                 val serverDtlsPort = if (manualPortsEnabled) store.serverDtlsPort.first() else 56000
-                val noDtlsEnabled = !isRawTunRestore && store.noDtlsEnabled.first()
                 val serverDirectPort = if (manualPortsEnabled) store.serverDirectPort.first() else 56002
                 val serverRawPort = if (manualPortsEnabled) store.serverRawPort.first() else 56003
-                val effectiveServerPort = when {
-                    isRawTunRestore -> serverRawPort
-                    noDtlsEnabled -> serverDirectPort
-                    else -> serverDtlsPort
-                }
-                val peerWithPort = if (basePeer.isBlank()) basePeer
-                    else if (isRawTunRestore || noDtlsEnabled) PeerAddress.withPort(basePeer, effectiveServerPort)
-                    else PeerAddress.ensurePort(basePeer, effectiveServerPort)
+                val peerWithPort = if (basePeer.isBlank()) basePeer else PeerAddress.ensurePort(basePeer, serverDtlsPort)
                 val params = TunnelParams(
                     peer = peerWithPort,
                     profileId = store.currentProfileId.first(),
@@ -231,12 +204,12 @@ class TunnelService : Service() {
                     vkAnonPath = SettingsStore.normalizeVkAnonPath(store.vkAnonPath.first()),
                     goDnsArg = store.resolveGoDnsArg(),
                     obfsMode = SettingsStore.normalizeObfsMode(store.obfsMode.first()),
-                    connectionMode = SettingsStore.normalizeConnectionMode(store.connectionMode.first()),
+                    connectionMode = SettingsStore.CONNECTION_MODE_RAWTUN,
                     socksPort = SettingsStore.normalizeSocksPort(store.socksPort.first()),
                     socksAuthEnabled = store.socksAuthEnabled.first(),
                     socksUsername = store.socksUsername.first(),
                     socksPassword = store.socksPassword.first(),
-                    noDtls = noDtlsEnabled,
+                    nativeSrtp = store.nativeSrtpMode.first(),
                     turnTransport = store.turnTransport.first(),
                     turnHosts = store.turnHosts.first(),
                     detailedLogs = store.detailedLogs.first(),

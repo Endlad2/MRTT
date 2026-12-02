@@ -20,8 +20,16 @@ output.mkdir(parents=True, exist_ok=True)
 
 
 def nodes():
-    adb("shell", "uiautomator", "dump", "/sdcard/mrtt-ui.xml")
-    return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/mrtt-ui.xml")).iter("node"))
+    for _ in range(4):
+        adb("shell", "rm", "-f", "/sdcard/mrtt-ui.xml")
+        result = adb("shell", "uiautomator", "dump", "/sdcard/mrtt-ui.xml")
+        if b"dumped to" in result:
+            try:
+                return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/mrtt-ui.xml")).iter("node"))
+            except ET.ParseError:
+                pass
+        time.sleep(0.5)
+    return []
 
 
 def find(*labels):
@@ -122,6 +130,8 @@ adb("shell", "wm", "size", "1080x2160")
 adb("shell", "wm", "density", "420")
 adb("shell", "cmd", "uimode", "night", "yes")
 adb("shell", "settings", "put", "system", "font_scale", "1.0")
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
+adb("shell", "am", "force-stop", "com.google.android.apps.messaging")
 
 errors = []
 for version, apk, package in (("v1.0", baseline, "app.mrtt"), ("dev", candidate, "app.mrtt.preview")):

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -52,6 +53,8 @@ type obfsDirectConn struct {
 	writeState *ObfsState
 	replay     replayWindow
 }
+
+var errDTLSHandshake = errors.New("DTLS handshake failed")
 
 func (c *obfsDirectConn) Read(b []byte) (int, error) {
 	wire := make([]byte, len(b)+80) // RTP-заголовок(12) + AEAD tag + padding
@@ -249,7 +252,7 @@ func RunSession(
 	var activeConn net.Conn
 	var relayWg sync.WaitGroup
 
-	if useWrap && (tp.NoDTLS || tp.RawMode) {
+	if useWrap && (tp.NoDTLS || tp.NativeSRTP == "wrap" || tp.RawMode && tp.NativeSRTP == "") {
 		// ─── Прямой режим: RTP-obfs AEAD прямо поверх TURN relay, без DTLS ───
 		obfsCfg, obfsErr := NewObfsConfig(tp.ObfsMode)
 		if obfsErr != nil {
@@ -403,10 +406,10 @@ func RunSession(
 			if useWrap {
 				errStr := strings.ToLower(err.Error())
 				if strings.Contains(errStr, "deadline") || strings.Contains(errStr, "timeout") {
-					return false, fmt.Errorf("WRAP_AUTH_TIMEOUT: DTLS timeout, пароль/WRAP не подтверждён")
+					return false, fmt.Errorf("WRAP_AUTH_TIMEOUT: DTLS timeout, пароль/WRAP не подтверждён: %w", errDTLSHandshake)
 				}
 			}
-			return false, fmt.Errorf("DTLS хендшейк: %w", err)
+			return false, fmt.Errorf("DTLS хендшейк: %w: %w", errDTLSHandshake, err)
 		}
 		log.Printf("[ВОРКЕР #%d] [DTLS] Соединение установлено ✓", sessionID)
 		activeConn = dtlsConn
@@ -418,7 +421,7 @@ func RunSession(
 
 	// Запрос конфига
 	if getConfig && configCh != nil && tp.RawMode {
-		ip, dnsCSV, mtu, confErr := RequestRawConfig(activeConn, deviceID, password)
+		ip, dnsCSV, mtu, rule, confErr := requestRawConfig(activeConn, deviceID, password, tp.NativeSRTP != "")
 		if confErr != nil {
 			errStr := confErr.Error()
 			if strings.Contains(errStr, "FATAL_AUTH") {
@@ -427,6 +430,9 @@ func RunSession(
 			log.Printf("[ВОРКЕР #%d] Ошибка RAW-конфига: %v", sessionID, confErr)
 		} else if ip != "" {
 			conf := fmt.Sprintf("RAWCONF:%s|%s|%d", ip, dnsCSV, mtu)
+			if rule != "" {
+				conf += "|" + rule
+			}
 			select {
 			case configCh <- conf:
 				configDelivered = true
@@ -737,6 +743,22 @@ func RunPing(
 	}
 	defer relay.Close()
 
+	if tp.NativeSRTP == "wrap" {
+		cfg, err := NewObfsConfig(tp.ObfsMode)
+		if err != nil {
+			return 0, err
+		}
+		state, err := NewObfsState()
+		if err != nil {
+			return 0, err
+		}
+		conn := &obfsDirectConn{relay: relay, peer: peer, wrapKey: tp.WrapKey, cfg: cfg, writeState: state}
+		if err := pingNative(conn); err != nil {
+			return 0, err
+		}
+		return time.Since(startPing).Milliseconds(), nil
+	}
+
 	pipeA, pipeB := connutil.AsyncPacketPipe()
 	defer pipeA.Close()
 	defer pipeB.Close()
@@ -841,8 +863,31 @@ func RunPing(
 	if err != nil {
 		return 0, err
 	}
+	if tp.NativeSRTP != "" {
+		if err := pingNative(dtlsConn); err != nil {
+			return 0, err
+		}
+	}
 
 	rtt := time.Since(startPing).Milliseconds()
 	// Handshake completes -> we have a successful round trip!
 	return rtt, nil
+}
+
+func pingNative(conn net.Conn) error {
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	if _, err := conn.Write([]byte("PING")); err != nil {
+		return err
+	}
+	var buffer [64]byte
+	n, err := conn.Read(buffer[:])
+	if err != nil {
+		return err
+	}
+	if string(buffer[:n]) != "PONG" {
+		return errors.New("invalid MRTT ping response")
+	}
+	return nil
 }

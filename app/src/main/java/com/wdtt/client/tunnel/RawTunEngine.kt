@@ -25,6 +25,7 @@ object RawTunEngine {
     private var activeIp = ""
     private var activeDnsCsv = ""
     private var activeMtu = 0
+    private var activeRouting = ""
     private var reuseTunOnNextStart = false
 
     @Volatile
@@ -36,7 +37,7 @@ object RawTunEngine {
         runCatching { TunnelManager.addRawDiagLog(message, isError) }
     }
 
-    suspend fun start(context: Context, ip: String, dnsCsv: String, mtu: Int, sockName: String) =
+    suspend fun start(context: Context, ip: String, dnsCsv: String, mtu: Int, sockName: String, routing: String = "") =
         mutex.withLock {
             withContext(Dispatchers.IO) {
                 val app = context.applicationContext
@@ -65,7 +66,7 @@ object RawTunEngine {
                     existingTun?.fileDescriptor?.valid() == true &&
                     activeIp == ip &&
                     activeDnsCsv == dnsCsv &&
-                    activeMtu == mtu
+                    activeMtu == mtu && activeRouting == routing
                 reuseTunOnNextStart = false
 
                 val pfd = if (canReuseTun) {
@@ -73,10 +74,11 @@ object RawTunEngine {
                     diag("Повторно используем действующий RAW TUN fd=${reusableTun.fd}")
                     reusableTun
                 } else {
-                    vpn.establish(ip, dnsCsv, mtu).also {
+                    vpn.establish(ip, dnsCsv, mtu, routing).also {
                         activeIp = ip
                         activeDnsCsv = dnsCsv
                         activeMtu = mtu
+                        activeRouting = routing
                         diag("Builder.establish() returned pfd, fd=${it.fd}")
                         TunnelManager.addNetworkLog("[RAW] TUN поднят (ip=$ip, mtu=$mtu), жду go_client…")
                     }

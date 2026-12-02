@@ -524,6 +524,7 @@ object TunnelManager {
                     // rawtun: go_client понимает "-mode rawtun", TUN-fd прилетит позже через unix-сокет.
                     mode == SettingsStore.CONNECTION_MODE_RAWTUN -> {
                         cmd.add("rawtun")
+                        cmd.addAll(listOf("-native-srtp", params.nativeSrtp))
                         rawTunSockName = TunFdBridge.newSocketName()
                         cmd.add("-tun-fd-sock")
                         cmd.add(TunFdBridge.goSockPath(rawTunSockName))
@@ -1188,7 +1189,7 @@ object TunnelManager {
                             } else {
                                 scope.launch(Dispatchers.Main) {
                                     try {
-                                        RawTunEngine.start(rawCtx, ip, dnsCsv, mtu, rawTunSockName)
+                                         RawTunEngine.start(rawCtx, ip, dnsCsv, mtu, rawTunSockName, fields["ROUTING"].orEmpty())
                                         markConnectionPipelineCompleted(ConnectionStep.RAW)
                                         finishConnectionPipeline()
                                         stats.value = "RAW $ip"
@@ -2318,6 +2319,7 @@ data class TunnelParams(
     val socksPassword: String = "",
     /** Экспериментально: RTP-obfs AEAD без DTLS. Нужен сервер с -listen-direct, peer уже должен указывать на direct-порт. */
     val noDtls: Boolean = false,
+    val nativeSrtp: String = "auto",
     /** Транспорт до TURN-relay VK: udp / tcp (TCP — обход UDP-душения, напр. Ростелеком). */
     val turnTransport: String = SettingsStore.TURN_TRANSPORT_UDP,
     /** Свои TURN-адреса вместо адресов VK (IP или IP:порт через запятую), пусто — адреса VK. */

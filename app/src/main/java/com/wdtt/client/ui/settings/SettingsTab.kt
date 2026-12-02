@@ -39,24 +39,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private val connectionModes = listOf(
-    SettingsStore.CONNECTION_MODE_VPN to "WireGuard",
-    SettingsStore.CONNECTION_MODE_RAWTUN to "Raw IP",
-    SettingsStore.CONNECTION_MODE_SOCKS to "SOCKS5",
-)
-
 @Composable
 internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScreenState, onOpenProfiles: () -> Unit) {
     val context = LocalContext.current
     val profiles = remember(context) { ProfilesStore(context) }
     val scope = rememberCoroutineScope()
-    val (profileId, endpoint, mode, direct, turn, workers) = state
+    val (profileId, endpoint, srtp, turn, workers) = state
     val running by TunnelManager.running.collectAsStateWithLifecycle()
     val starting by TunnelManager.isConnecting.collectAsStateWithLifecycle()
     val reconnecting by TunnelManager.isReconnecting.collectAsStateWithLifecycle()
     val enabled = !running && !starting && !reconnecting
     val ready = profileId.isNotBlank() && endpoint.isNotBlank()
-    var bindingDialog by remember(profileId, endpoint) { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val bindingResult by key(profileId, endpoint) {
         produceState<Result<ProfileTurnBindings?>?>(null, revision) {
@@ -147,22 +140,13 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
             if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
 
-        AnimatedVisibility(provider == "max", enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Привязка MAX", style = MaterialTheme.typography.titleMedium)
-                Text("Аккаунт назначает владелец сервера.", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { bindingDialog = "max" }, enabled = enabled && ready,
-                    modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Серверная привязка MAX") }
-            }
-        }
-
         AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!ready) {
                 TextButton(onClick = onOpenProfiles) { Text("Выберите профиль во вкладке «Профили»") }
             }
-            if (provider == "vk") {
+            if (binding == null) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (binding != null) "Серверная привязка VK" else "Мой аккаунт VK", Modifier.weight(1f),
+                    Text("Мой аккаунт VK", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
                     if (binding == null) {
                         TextButton(enabled = enabled && !loginBusy, onClick = {
@@ -186,20 +170,14 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                         }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти" else "Вход") }
                     }
                 }
-                TextButton(enabled = enabled && ready, onClick = { bindingDialog = "vk" }) {
-                    Text(if (binding != null) "Изменить привязку VK" else "Серверная привязка VK")
-                }
                 HorizontalDivider()
             }
 
-            MrttChoice("Режим подключения", mode, connectionModes, enabled) { value ->
-                scope.launch { store.saveConnectionMode(value) }
-            }
-            MrttChoice("Режим SRTP", if (direct || mode == SettingsStore.CONNECTION_MODE_RAWTUN) "wrap" else "dtls",
-                listOf("dtls" to "DTLS-SRTP", "wrap" to "WRAP-SRTP"), enabled && mode != SettingsStore.CONNECTION_MODE_RAWTUN,
-                indicator = if (direct || mode == SettingsStore.CONNECTION_MODE_RAWTUN) .5f else 1f,
-                indicatorColor = Color(0xFF43A047)) {
-                scope.launch { store.saveDirectMode(it == "wrap") }
+            MrttChoice("Режим SRTP", srtp,
+                listOf("wrap" to "WRAP-SRTP", "dtls" to "DTLS-SRTP", "auto" to "Авто"), enabled,
+                indicator = if (srtp == "wrap") .5f else 1f,
+                indicatorColor = if (srtp == "auto") Color(0xFF8A9099) else Color(0xFF43A047)) {
+                scope.launch { store.saveNativeSrtpMode(it) }
             }
             MrttChoice("Транспорт TURN", turn, listOf("tcp" to "TCP", "udp" to "UDP"), enabled,
                 indicator = if (turn == "tcp") .70f else 1f,
@@ -217,21 +195,11 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 }
             }
 
-            AnimatedVisibility(mode == SettingsStore.CONNECTION_MODE_SOCKS,
-                enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                SocksOptions(store, enabled)
-            }
         }
 
         AdvancedTransportOptions(store, enabled)
     }
 
-    bindingDialog?.let { kind ->
-        BindingDialog(profileId, endpoint, kind) {
-            bindingDialog = null
-            revision++
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -382,10 +350,6 @@ private fun AdvancedTransportOptions(store: SettingsStore, enabled: Boolean) {
         val doh by store.goDnsDohCustom.collectAsStateWithLifecycle(initialValue = "")
         val manual by store.manualPortsEnabled.collectAsStateWithLifecycle(initialValue = false)
         val dtls by store.serverDtlsPort.collectAsStateWithLifecycle(initialValue = 56000)
-        val wg by store.serverWgPort.collectAsStateWithLifecycle(initialValue = 56001)
-        val direct by store.serverDirectPort.collectAsStateWithLifecycle(initialValue = 56002)
-        val raw by store.serverRawPort.collectAsStateWithLifecycle(initialValue = 56003)
-        val local by store.listenPort.collectAsStateWithLifecycle(initialValue = 9000)
         var dnsEditor by remember { mutableStateOf<String?>(null) }
         var portsEditor by remember { mutableStateOf(false) }
         AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -417,16 +381,13 @@ private fun AdvancedTransportOptions(store: SettingsStore, enabled: Boolean) {
                 dismissButton = { TextButton(onClick = { dnsEditor = null }) { Text("Отмена") } })
         }
         if (portsEditor) {
-            val labels = listOf("DTLS", "WireGuard", "WRAP-SRTP", "Raw IP", "Локальный порт")
-            val ports = remember { mutableStateListOf(dtls.toString(), wg.toString(), direct.toString(), raw.toString(), local.toString()) }
+            var port by remember { mutableStateOf(dtls.toString()) }
             AlertDialog(onDismissRequest = { portsEditor = false }, title = { Text("Порты") }, text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    labels.forEachIndexed { index, label -> SettingsField(ports[index], { ports[index] = it.filter(Char::isDigit).take(5) }, label) }
-                }
+                SettingsField(port, { port = it.filter(Char::isDigit).take(5) }, "UDP-порт MRTT")
             }, confirmButton = {
-                val parsed = ports.map { it.toIntOrNull() ?: 0 }
-                TextButton(enabled = parsed.all { it in 1..65535 }, onClick = {
-                    scope.launch { store.saveTransportPorts(parsed[0], parsed[1], parsed[2], parsed[3], parsed[4]) }
+                val parsed = port.toIntOrNull() ?: 0
+                TextButton(enabled = parsed in 1..65535, onClick = {
+                    scope.launch { store.saveNativePort(parsed) }
                     portsEditor = false
                 }) { Text("Сохранить") }
             }, dismissButton = { TextButton(onClick = { portsEditor = false }) { Text("Отмена") } })

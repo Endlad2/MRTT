@@ -7,7 +7,7 @@ dir=/etc/mrtt-cascade
 service=mrtt-cascade.service
 unit=/etc/systemd/system/$service
 dropin=/etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf
-args=(wdtt0 mrttexit0 56010 10560)
+args=(wdttraw0 mrttexit0 56010 10560)
 exec 9>/run/lock/mrtt-cascade-deploy
 flock -x 9
 
@@ -28,7 +28,11 @@ case "$1" in
             systemctl disable --now "$service"
         fi
         if [[ -f $dropin && -x $dir/route ]]; then
-            "$dir/route" remove "${args[@]}"
+            if grep -Eq 'guard wdtt0([[:space:]]|$)' "$dropin"; then
+                "$dir/route" remove wdtt0 mrttexit0 56010 10560
+            else
+                "$dir/route" remove "${args[@]}"
+            fi
         fi
         rm -f -- "$unit" "$dropin" "$dir/password" "$dir/route" "$dir/client" "$dir/up"
         if [[ -d $dir ]]; then rmdir -- "$dir"; fi
@@ -44,7 +48,7 @@ peer=$3
 [[ $staging =~ ^/etc/\.mrtt-cascade\.[A-Za-z0-9]{8}$ && -d $staging && ! -L $staging ]]
 [[ $peer =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]]
 systemctl is-active --quiet wdtt
-ip link show wdtt0 >/dev/null
+ip link show wdttraw0 >/dev/null
 command -v iptables >/dev/null
 test -c /dev/net/tun
 test -s "$staging/password"
@@ -61,7 +65,7 @@ for file in client route password; do
 done
 cat > "$dir/up" <<'HOOK'
 #!/bin/sh
-exec /etc/mrtt-cascade/route up wdtt0 "$1" 56010 10560
+exec /etc/mrtt-cascade/route up wdttraw0 "$1" 56010 10560
 HOOK
 chmod 0700 "$dir/up"
 cat > "$unit" <<UNIT

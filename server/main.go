@@ -31,6 +31,7 @@ func main() {
 	listen := flag.String("listen", "0.0.0.0:56000", "DTLS адрес")
 	listenDirect := flag.String("listen-direct", "", "адрес для клиентов без DTLS (RTP-obfs AEAD напрямую); пусто = выключено")
 	listenRaw := flag.String("listen-raw", "", "адрес для raw-IP клиентов без WireGuard (свой TUN/NAT); пусто = выключено")
+	nativeOnly := flag.Bool("native-only", false, "DTLS-SRTP и WRAP-SRTP на основном UDP-порту без WireGuard")
 	adminListen := flag.String("admin-listen", "", "HTTPS адрес admin API; пусто = выключено")
 	adminTokenFile := flag.String("admin-token-file", "", "файл токена admin API")
 	adminCert := flag.String("admin-cert", "", "TLS сертификат admin API")
@@ -169,7 +170,7 @@ func main() {
 		}
 		defer subnetLock.Close()
 	}
-	if *listenRaw != "" {
+	if *listenRaw != "" || *nativeOnly {
 		rawLock, err := lockServerFile(lockPrefix + "tun-" + rawIfaceName)
 		if err != nil {
 			log.Fatalf("[CONFIG] raw-интерфейс %s занят или недоступен: %v", rawIfaceName, err)
@@ -232,10 +233,7 @@ func main() {
 		serverDiag.setPort("raw", *listenRaw)
 	}
 
-	keys, err := loadOrGenerateKeys(*configDir)
-	if err != nil {
-		log.Fatalf("[WG] Ключи: %v", err)
-	}
+	var keys *wgKeys
 
 	if !noNAT {
 		enableBBR()
@@ -243,16 +241,22 @@ func main() {
 		natType = "настроен оператором"
 	}
 
-	wgDev, err = startUserspaceWG(keys, *wgPort)
-	if err != nil {
-		log.Fatalf("[WG] Запуск: %v", err)
+	if !*nativeOnly {
+		keys, err = loadOrGenerateKeys(*configDir)
+		if err != nil {
+			log.Fatalf("[WG] Ключи: %v", err)
+		}
+		wgDev, err = startUserspaceWG(keys, *wgPort)
+		if err != nil {
+			log.Fatalf("[WG] Запуск: %v", err)
+		}
+		defer wgDev.Close()
+		syncPersistedPeersToWG(wgDev)
 	}
 	globalWgDev = wgDev
 	if removed := cleanupExpiredPasswords(wgDev); removed > 0 {
 		log.Printf("[DB] Удалено истёкших паролей при старте: %d", removed)
 	}
-	syncPersistedPeersToWG(wgDev)
-	defer wgDev.Close()
 	if *desired != "" {
 		if err := desiredState.reload(wgDev); err != nil {
 			log.Fatalf("[DESIRED] %v", err)
@@ -377,15 +381,15 @@ func main() {
 		log.Fatalf("[WRAP] %v", err)
 	}
 
-	listener, err := dtls.NewListenerWithOptions(wrapListener, dtls.WithCertificates(cert), dtls.WithExtendedMasterSecret(dtls.RequireExtendedMasterSecret), dtls.WithCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256), dtls.WithConnectionIDGenerator(dtls.RandomCIDGenerator(8)), dtls.WithMTU(1100))
-	if err != nil {
-		log.Fatalf("[DTLS] %v", err)
-	}
-	context.AfterFunc(ctx, func() { listener.Close() })
+	context.AfterFunc(ctx, func() { wrapListener.Close() })
 
 	wgEndpoint := fmt.Sprintf("127.0.0.1:%d", *wgPort)
 
-	log.Printf("   DTLS: %s | WG: %s | NAT: %s", *listen, wgEndpoint, natType)
+	if *nativeOnly {
+		log.Printf("   MRTT UDP: %s (DTLS-SRTP / WRAP-SRTP)", *listen)
+	} else {
+		log.Printf("   DTLS: %s | WG: %s | NAT: %s", *listen, wgEndpoint, natType)
+	}
 	log.Printf("   WRAP: password HKDF + RTP AEAD | keys: %d", serverWrapKeys.Count())
 
 	var wg sync.WaitGroup
@@ -394,7 +398,7 @@ func main() {
 	// слоя шифрования и без DTLS-хендшейка. Отдельный порт ради обратной
 	// совместимости: старые клиенты продолжают ходить через -listen/DTLS,
 	// новые — сюда через -notls в go_client. Включается явно оператором.
-	if *listenDirect != "" {
+	if *listenDirect != "" && !*nativeOnly {
 		directAddr, err := net.ResolveUDPAddr("udp", *listenDirect)
 		if err != nil {
 			log.Fatalf("[DIRECT] адрес: %v", err)
@@ -431,12 +435,16 @@ func main() {
 	// Raw-IP (без WireGuard) листенер — свой TUN/NAT/подсеть. Полностью
 	// опционально: если флаг не передан, ничего не создаётся и не трогает
 	// существующие WG-пути (56000/-listen-direct).
-	if *listenRaw != "" {
-		router, err := newRawRouter()
+	var router *rawRouter
+	if *listenRaw != "" || *nativeOnly {
+		router, err = newRawRouter()
 		if err != nil {
 			log.Fatalf("[RAW] %v", err)
 		}
+		defer router.file.Close()
 
+	}
+	if *listenRaw != "" && (!*nativeOnly || *listenRaw != *listen) {
 		rawAddr, err := net.ResolveUDPAddr("udp", *listenRaw)
 		if err != nil {
 			log.Fatalf("[RAW] адрес: %v", err)
@@ -471,6 +479,24 @@ func main() {
 	}
 
 	log.Println("[SERVER] Готов")
+	if *nativeOnly {
+		for {
+			packet, peer, err := wrapListener.Accept()
+			if err != nil {
+				if ctx.Err() != nil {
+					wg.Wait()
+					return
+				}
+				continue
+			}
+			wg.Go(func() { nativeConnection(ctx, packet, peer, cert, router) })
+		}
+	}
+	listener, err := dtls.NewListenerWithOptions(wrapListener, dtls.WithCertificates(cert), dtls.WithExtendedMasterSecret(dtls.RequireExtendedMasterSecret), dtls.WithCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256), dtls.WithConnectionIDGenerator(dtls.RandomCIDGenerator(8)), dtls.WithMTU(1100))
+	if err != nil {
+		log.Fatalf("[DTLS] %v", err)
+	}
+	defer listener.Close()
 
 	for {
 		dtlsConn, err := listener.Accept()

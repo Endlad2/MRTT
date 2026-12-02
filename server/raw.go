@@ -189,6 +189,10 @@ func newRawRouter() (*rawRouter, error) {
 	}
 
 	if !noNAT {
+		if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0644); err != nil {
+			tunFile.Close()
+			return nil, fmt.Errorf("IPv4 forwarding: %w", err)
+		}
 		if err := setupRawNAT(rawIfaceName); err != nil {
 			tunFile.Close()
 			return nil, err
@@ -328,6 +332,10 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 	clientConn.SetReadDeadline(time.Time{})
 
 	first := string(buf[:n])
+	if first == "PING" {
+		clientConn.Write([]byte("PONG"))
+		return
+	}
 	// Как и в классическом handleConn: только ОДИН воркер в группе шлёт
 	// GETCONF_RAW (просит IP/DNS/MTU), остальные шлют просто AUTH — их тоже
 	// нужно принимать и регистрировать в роутере, иначе из 9 воркеров группы
@@ -409,13 +417,23 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 			}
 		}
 		assignedIP = dev.RawIP
+		routing := db.OwnerAppRouting
+		if !isMainPass {
+			routing = entry.AppRouting
+		}
 		dbMutex.Unlock()
 
 		if assignedIP == "" {
 			clientConn.Write([]byte("NOCONF"))
 			return
 		}
-		if _, err := clientConn.Write([]byte(fmt.Sprintf("RAWCONF:%s|%s|%d", assignedIP, dns, rawMTU))); err != nil {
+		config := fmt.Sprintf("RAWCONF:%s|%s|%d", assignedIP, dns, rawMTU)
+		if len(parts) == 3 && parts[2] == "app-routing2" {
+			if comment := routing.wireComment(); comment != "" {
+				config += "|" + strings.TrimPrefix(comment, "\n# MRTT-APP-ROUTING ")
+			}
+			writeClientConfig(clientConn, config)
+		} else if _, err := clientConn.Write([]byte(config)); err != nil {
 			return
 		}
 	} else {

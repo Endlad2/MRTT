@@ -41,7 +41,7 @@ class RawTunVpnService : VpnService() {
     }
 
     /** Поднимает TUN с параметрами из RAWCONF. */
-    fun establish(ip: String, dnsCsv: String, mtu: Int): ParcelFileDescriptor {
+    suspend fun establish(ip: String, dnsCsv: String, mtu: Int, routing: String): ParcelFileDescriptor {
         diag("establish() start: ip=$ip mtu=$mtu dnsCsv=$dnsCsv")
         diag("Android: SDK=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE} manufacturer=${Build.MANUFACTURER} model=${Build.MODEL}")
 
@@ -88,8 +88,32 @@ class RawTunVpnService : VpnService() {
             }.onFailure { diag("Builder.addDnsServer($dnsServer) FAILED: ${it}", isError = true) }
         }
 
-        applyAppFilters(builder)
-        applyBypassRoutes(builder)
+        if (routing.isEmpty()) {
+            applyAppFilters(builder)
+            applyBypassRoutes(builder)
+        } else {
+            require(routing.length <= 32_768) { "Недопустимый размер App routing" }
+            val rule = org.json.JSONObject(java.util.Base64.getDecoder().decode(routing).toString(Charsets.UTF_8))
+            val mode = rule.optString("apps_mode")
+            require(mode == "" || mode == "only" || mode == "except") { "Некорректный режим App routing" }
+            val packages = rule.optJSONArray("packages")
+            val selected = if (packages == null) emptySet() else (0 until packages.length()).map(packages::getString).toSet()
+            val transport = setOf(packageName, "com.vkontakte.android", "com.vk.calls")
+            if (mode == "only") {
+                val installed = (selected - transport).filter(::isInstalled)
+                check(installed.isNotEmpty()) { "На устройстве нет приложений из списка App routing" }
+                installed.forEach { builder.addAllowedApplication(it) }
+            } else {
+                val excluded = if (mode == "except") transport + selected else transport
+                excluded.filter(::isInstalled).forEach { builder.addDisallowedApplication(it) }
+            }
+            val routes = BypassRoutes.panelAllowedIps(rule, applicationContext) ?: "0.0.0.0/0"
+            routes.split(',').forEach {
+                val route = it.trim()
+                builder.addRoute(route.substringBefore('/'), route.substringAfter('/').toInt())
+            }
+            BypassRoutes.noteAppliedAllowedIps(routes)
+        }
 
         closeTun()
         diag("Calling Builder.establish()...")

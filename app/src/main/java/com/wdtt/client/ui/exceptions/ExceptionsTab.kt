@@ -96,11 +96,7 @@ fun ExceptionsTab() {
 
     val isWhitelist by settingsStore.isWhitelist.collectAsStateWithLifecycle(initialValue = false)
     val savedBypass by settingsStore.bypassRoutes.collectAsStateWithLifecycle(initialValue = "")
-    val connectionMode by settingsStore.connectionMode.collectAsStateWithLifecycle(
-        initialValue = SettingsStore.CONNECTION_MODE_VPN
-    )
-    val isRawTunMode = SettingsStore.normalizeConnectionMode(connectionMode) ==
-        SettingsStore.CONNECTION_MODE_RAWTUN
+    val isRawTunMode = true
     val tunnelRunning by TunnelManager.running.collectAsStateWithLifecycle(initialValue = false)
     val bypassRules = remember(savedBypass) {
         BypassRoutes.limitRules(BypassRoutes.parseRules(savedBypass))
@@ -138,7 +134,7 @@ fun ExceptionsTab() {
                     result.truncated ->
                         "Список урезан — слишком много адресов"
                     isRawTunMode && tunnelRunning ->
-                        "В режиме Raw список применится при следующем подключении"
+                        "Список применится при следующем подключении"
                     capped.isEmpty() -> null
                     limitNote != null -> limitNote
                     else -> null
