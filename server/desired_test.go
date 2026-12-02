@@ -41,9 +41,27 @@ func TestDesiredReloadKeepsLocalBindingsAndRejectsUnsupportedRouting(t *testing.
 	if len(db.Passwords) != 1 || len(db.Devices) != 1 || db.Devices["device1"] == nil {
 		t.Fatal("removed password or its old device is still present")
 	}
-	write(`{"passwords":[],"app_routing":{"apps_mode":"only","packages":["com.example"]}}`)
+	write(`{"passwords":[],"app_routing":{"apps_mode":"only","packages":[]}}`)
 	if err := file.reload(nil); err == nil || db.Passwords["existing"] != entry {
 		t.Fatal("unsupported routing must fail without replacing live passwords")
+	}
+}
+
+func TestDesiredAppRoutingInheritsAndOverrides(t *testing.T) {
+	passwords, err := parseDesiredPasswords([]byte(`{
+		"app_routing":{"apps_mode":"only","packages":["com.example.one"]},
+		"passwords":[
+			{"password":"inherited"},
+			{"password":"override","app_routing":{"apps_mode":"except","packages":["com.example.two"]}},
+			{"password":"cleared","app_routing":{}}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passwords["inherited"].AppRouting.Mode != "only" || passwords["override"].AppRouting.Mode != "except" ||
+		passwords["cleared"].AppRouting != nil {
+		t.Fatal("unexpected App routing precedence")
 	}
 }
 

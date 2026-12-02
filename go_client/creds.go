@@ -281,7 +281,7 @@ func fetchVkCredsSerialized(ctx context.Context, link string, streamID int) (str
 	// Запросы кредов к VK идут строго по одному (мьютекс выше) с короткой
 	// паузой между ними. Раньше пауза была 3-6 с, и каждая следующая группа
 	// из 9 потоков ждала её целиком — на 18-36 потоках это главная задержка
-	// набора. csqtt держит 0,1 с при тех же VK-лимитах; берём с запасом.
+	// набора. Пауза снижает вероятность повторного отказа VK.
 	minInterval := 600*time.Millisecond + time.Duration(rand.Intn(400))*time.Millisecond
 	elapsed := time.Since(globalLastVkFetchTime)
 

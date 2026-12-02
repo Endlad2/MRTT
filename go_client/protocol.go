@@ -10,7 +10,7 @@ import (
 
 // RequestConfig запрашивает WireGuard конфиг через DTLS-соединение.
 func RequestConfig(conn net.Conn, localPort, deviceID, password string) (string, error) {
-	payload := fmt.Sprintf("GETCONF:%s|%s|%s", localPort, deviceID, password)
+	payload := fmt.Sprintf("GETCONF:%s|%s|%s|app-routing1", localPort, deviceID, password)
 	if _, err := conn.Write([]byte(payload)); err != nil {
 		return "", fmt.Errorf("отправка GETCONF: %w", err)
 	}

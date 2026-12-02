@@ -51,7 +51,16 @@ class WireGuardHelper(context: Context) {
 
             ensureGoBackendServiceStarted()
 
-            val parsedConfig = Config.parse(ByteArrayInputStream(configString.toByteArray(Charsets.UTF_8)))
+            val routingPrefix = "# MRTT-APP-ROUTING "
+            val lines = configString.lines()
+            val routing = lines.singleOrNull { it.startsWith(routingPrefix) }?.let {
+                val encoded = it.removePrefix(routingPrefix)
+                require(encoded.length in 1..490) { "Недопустимый размер App routing" }
+                org.json.JSONObject(java.util.Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8))
+            }
+            val parsedConfig = Config.parse(
+                ByteArrayInputStream(lines.filterNot { it.startsWith(routingPrefix) }.joinToString("\n").toByteArray(Charsets.UTF_8))
+            )
 
             val builder = Interface.Builder()
                 .parseAddresses(parsedConfig.`interface`.addresses.joinToString(", ") { it.toString() })
@@ -83,8 +92,13 @@ class WireGuardHelper(context: Context) {
                 }
             } else {
                 val savedExcluded = settingsStore.excludedApps.first()
-                val isWhitelist = settingsStore.isWhitelist.first()
-                val userSelected = savedExcluded.split(",").filter { it.isNotEmpty() }.toSet()
+                val isWhitelist = routing?.getString("apps_mode")?.let { mode ->
+                    require(mode == "only" || mode == "except") { "Неизвестный режим App routing" }
+                    mode == "only"
+                } ?: settingsStore.isWhitelist.first()
+                val userSelected = routing?.getJSONArray("packages")?.let { packages ->
+                    (0 until packages.length()).map(packages::getString).toSet()
+                } ?: savedExcluded.split(",").filter { it.isNotEmpty() }.toSet()
                 val transportPackages = setOf(appContext.packageName, "com.vkontakte.android", "com.vk.calls")
 
                 if (isWhitelist) {

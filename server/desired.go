@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -35,17 +34,15 @@ func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, error) {
 	if err := json.Unmarshal(data, &body); err != nil || body.Passwords == nil {
 		return nil, errors.New("ожидается JSON с массивом passwords")
 	}
-	hasRouting := func(value json.RawMessage) bool {
-		value = bytes.TrimSpace(value)
-		return len(value) != 0 && !bytes.Equal(value, []byte("null")) && !bytes.Equal(value, []byte("{}"))
-	}
-	if hasRouting(body.Routing) {
-		return nil, errors.New("глобальный app_routing пока не поддерживается")
+	globalRule, err := appRoutingOptions(body.Routing, nil)
+	if err != nil {
+		return nil, err
 	}
 	passwords := make(map[string]*PasswordEntry, len(body.Passwords))
 	for i, row := range body.Passwords {
-		if hasRouting(row.Routing) {
-			return nil, fmt.Errorf("запись %d: app_routing пока не поддерживается", i+1)
+		rule, err := appRoutingOptions(row.Routing, globalRule)
+		if err != nil {
+			return nil, fmt.Errorf("запись %d: %w", i+1, err)
 		}
 		if row.Password == "" || len(row.Password) > 256 || strings.TrimSpace(row.Password) != row.Password ||
 			strings.ContainsRune(row.Password, '|') || strings.IndexFunc(row.Password, unicode.IsControl) != -1 ||
@@ -57,6 +54,7 @@ func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, error) {
 		}
 		passwords[row.Password] = &PasswordEntry{
 			Label: row.Name, ExpiresAt: row.ExpiresAt, VkHash: row.VkHash, IsDeactivated: row.IsDeactivated,
+			AppRouting: rule,
 		}
 	}
 	return passwords, nil
@@ -109,6 +107,7 @@ func (d *desiredFile) reload(wgDev *device.Device) error {
 			updated.ExpiresAt = desired.ExpiresAt
 			updated.VkHash = desired.VkHash
 			updated.IsDeactivated = desired.IsDeactivated
+			updated.AppRouting = desired.AppRouting
 			passwords[password] = &updated
 			continue
 		}

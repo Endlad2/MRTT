@@ -218,7 +218,11 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			}
 			if dev != nil {
 				upsertPeerInWG(wgDev, dev)
-				clientConn.Write([]byte(buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)))
+				config := buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
+				if len(parts) == 4 && parts[3] == "app-routing1" && entry != nil {
+					config += entry.AppRouting.wireComment()
+				}
+				clientConn.Write([]byte(config))
 			} else {
 				clientConn.Write([]byte("NOCONF"))
 				dbMutex.Unlock()
