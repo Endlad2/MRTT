@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -296,6 +297,7 @@ fun MainScreen(
         navItems.filter { isAdminInterface || it.id != 1 }
     }
     var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val safeBottomInset = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
     val navOverlayReserve = safeBottomInset + 81.dp
@@ -452,6 +454,22 @@ fun MainScreen(
                         Text("MRTT", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                         Text(currentVersion, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    IconButton(modifier = Modifier.size(38.dp), enabled = !checkingUpdate, onClick = {
+                        checkingUpdate = true
+                        scope.launch {
+                            try {
+                                val release = checkPublishedMRTTRelease(includeBetaUpdates)
+                                if (release != null && isNewerVersion(currentVersion.removeSuffix("-rewrite-preview"), release.versionTag, includeBetaUpdates)) {
+                                    pendingRelease = release
+                                } else {
+                                    val message = if (release == null) "Не удалось проверить обновления" else "Обновлений нет"
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                }
+                            } finally { checkingUpdate = false }
+                        }
+                    }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Проверить обновления", tint = MaterialTheme.colorScheme.onSurface)
+                    }
                     IconButton(modifier = Modifier.size(38.dp), onClick = {
                         selectedTab = 2
                         requestCreateProfile = true
@@ -481,7 +499,7 @@ fun MainScreen(
                             openProfiles = { selectedTab = 2 },
                             onConnectRequested = { pendingSwitchToLogs = true },
                         )
-                        5 -> SettingsTab(settingsStore, transportState.value, onOpenProfiles = { selectedTab = 2 })
+                        5 -> SettingsTab(settingsStore, transportState.value)
                         1 -> ServersTab()
                         2 -> MrttProfiles(
                             onOpened = { selectedTab = 5 },
@@ -617,6 +635,8 @@ private fun ProxyNavigationBar(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = item.label,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
                                     letterSpacing = 0.1.sp

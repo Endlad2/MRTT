@@ -373,6 +373,15 @@ class SettingsStore(context: Context) {
         val workers: Int = 9,
     )
 
+    internal fun transportProvider(profileId: String): Flow<String?> = dataStore.data.map {
+        it[stringPreferencesKey("preferred_provider_$profileId")]
+    }
+
+    internal suspend fun saveTransportProvider(profileId: String, provider: String) {
+        require(provider == "vk" || provider == "max")
+        dataStore.edit { it[stringPreferencesKey("preferred_provider_$profileId")] = provider }
+    }
+
     private fun readSrtpMode(prefs: androidx.datastore.preferences.core.Preferences): String = when (prefs[SRTP_MODE]) {
         "wrap", "wrap-srtp" -> "wrap"
         "dtls", "dtls-srtp" -> "dtls"

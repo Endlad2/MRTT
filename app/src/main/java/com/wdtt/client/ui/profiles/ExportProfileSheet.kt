@@ -32,6 +32,8 @@ import com.wdtt.client.ConnectionProfile
 import com.wdtt.client.PeerAddress
 import com.wdtt.client.LegacyMrttLink
 import com.wdtt.client.TurnBindings
+import com.wdtt.client.SettingsStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,7 +50,11 @@ fun ExportProfileSheet(
     val link by produceState<String?>(null, profile, serverDtlsPort) {
         val exportPeer = PeerAddress.ensurePort(profile.peer, serverDtlsPort)
         value = withContext(Dispatchers.IO) { runCatching {
-            LegacyMrttLink.shareProfile(profile.copy(peer = exportPeer), TurnBindings(context).options(profile.id, exportPeer))
+            val saved = TurnBindings(context).options(profile.id, exportPeer)
+            val preferred = SettingsStore(context).transportProvider(profile.id).first()
+            val binding = if (saved != null && preferred != null && saved.grants.any { it.provider == preferred })
+                saved.copy(selected = preferred) else saved
+            LegacyMrttLink.shareProfile(profile.copy(peer = exportPeer), binding)
         }.getOrNull() }
     }
 

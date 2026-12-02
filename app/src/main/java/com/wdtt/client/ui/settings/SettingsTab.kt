@@ -3,11 +3,6 @@ package com.wdtt.client.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,7 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
-internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScreenState, onOpenProfiles: () -> Unit) {
+internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScreenState) {
     val context = LocalContext.current
     val profiles = remember(context) { ProfilesStore(context) }
     val scope = rememberCoroutineScope()
@@ -57,8 +51,11 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
         }
     }
     val bindings = bindingResult?.getOrNull()
-    val binding = bindings?.takeIf { it.serverSelected }?.active
-    val provider = binding?.provider ?: "vk"
+    val providerFlow = remember(store, profileId) { store.transportProvider(profileId) }
+    val preferredProvider by providerFlow.collectAsStateWithLifecycle(initialValue = null)
+    val provider = preferredProvider ?: bindings?.selected ?: "vk"
+    val serverSelected = bindings?.serverSelected == true
+    val binding = bindings?.takeIf { it.serverSelected }?.grants?.firstOrNull { it.provider == provider }
     val bindingMatches = bindings?.active?.peer == endpoint
     var message by remember { mutableStateOf("") }
     var loginBusy by remember { mutableStateOf(false) }
@@ -81,24 +78,38 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                         modifier = Modifier.weight(1f),
                         label = { Text(label, fontWeight = if (provider == id) FontWeight.Bold else FontWeight.Medium) },
                         onClick = {
-                            if (!ready) message = "Сначала выберите профиль со ссылкой MRTT."
-                            else if (provider != id) scope.launch {
-                                val changed = withContext(Dispatchers.IO) {
-                                    runCatching { TurnBindings(context).select(profileId, endpoint, id) }.getOrDefault(false)
-                                }
-                                if (changed) {
-                                    message = ""
-                                    revision++
-                                } else message = "В этом профиле нет доступа ${id.uppercase()} на текущий адрес. Импортируйте ссылку от владельца."
+                            if (provider != id) scope.launch {
+                                store.saveTransportProvider(profileId, id)
+                                message = ""
                             }
                         },
                     )
                 }
             }
+            if (provider == "vk" && !serverSelected) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Мой аккаунт VK", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = enabled && !loginBusy, onClick = {
+                        if (vkSignedIn) {
+                            VkAuthWebViewManager.clearVkAuthCookies()
+                            vkSignedIn = false
+                        } else scope.launch {
+                            loginBusy = true
+                            try {
+                                VkAuthWebViewManager.loginOnly(context).getOrThrow()
+                                vkSignedIn = true
+                                message = ""
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { message = "Не удалось завершить вход в VK." }
+                            finally { loginBusy = false }
+                        }
+                    }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти" else "Вход") }
+                }
+            }
             Text("Аккаунт для подключения", style = MaterialTheme.typography.labelLarge)
             ConnectionModeSwitch(
                 options = listOf(ConnectionModeOption("own", "Свой аккаунт"), ConnectionModeOption("server", "Серверная привязка")),
-                selected = if (binding == null) "own" else "server",
+                selected = if (serverSelected) "server" else "own",
                 enabled = enabled && bindingResult != null,
                 onSelect = { source ->
                     if (!ready) {
@@ -117,7 +128,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
             Text(when {
                 bindingResult == null -> "Читаем параметры профиля…"
                 bindingResult?.isFailure == true -> "Не удалось прочитать привязку. Импортируйте ссылку повторно."
-                binding != null && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
+                serverSelected && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
+                binding == null && (serverSelected || provider == "max") -> "Для ${provider.uppercase()} нужна серверная привязка из ссылки MRTT."
                 binding == null -> "Свой аккаунт VK. Серверный доступ берётся из ссылки профиля."
                 else -> "Используется ${binding.provider.uppercase()} из ссылки профиля."
             }, style = MaterialTheme.typography.bodySmall,
@@ -141,38 +153,6 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
         }
 
         AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            if (!ready) {
-                TextButton(onClick = onOpenProfiles) { Text("Выберите профиль во вкладке «Профили»") }
-            }
-            if (binding == null) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Мой аккаунт VK", Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (binding == null) {
-                        TextButton(enabled = enabled && !loginBusy, onClick = {
-                            if (vkSignedIn) {
-                                VkAuthWebViewManager.clearVkAuthCookies()
-                                vkSignedIn = false
-                            } else {
-                                scope.launch {
-                                    loginBusy = true
-                                    try {
-                                        VkAuthWebViewManager.loginOnly(context).getOrThrow()
-                                        vkSignedIn = true
-                                        message = ""
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                        message = "Не удалось завершить вход в VK."
-                                    } finally { loginBusy = false }
-                                }
-                            }
-                        }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти" else "Вход") }
-                    }
-                }
-                HorizontalDivider()
-            }
-
             MrttChoice("Режим SRTP", srtp,
                 listOf("wrap" to "WRAP-SRTP", "dtls" to "DTLS-SRTP", "auto" to "Авто"), enabled,
                 indicator = if (srtp == "wrap") .5f else 1f,
@@ -185,8 +165,9 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 scope.launch { store.saveTurnTransport(value) }
             }
 
+            TransportNetworkOptions(store, enabled)
             key(profileId) {
-                WorkerControls(binding?.workers ?: workers, enabled && binding == null) { target ->
+                WorkerControls(workers, binding?.workers ?: SettingsStore.VK_ACCOUNT_MAX_WORKERS, enabled) { target ->
                     val id = profileId
                     scope.launch {
                         profiles.saveProfileWorkers(id, target)
@@ -197,15 +178,14 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
         }
 
-        AdvancedTransportOptions(store, enabled)
     }
 
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WorkerControls(workers: Int, enabled: Boolean, onCommit: (Int) -> Unit) {
-    var power by remember(workers) { mutableFloatStateOf(workers.coerceIn(1, 100).toFloat()) }
+private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit: (Int) -> Unit) {
+    var power by remember(workers, limit) { mutableFloatStateOf(workers.coerceIn(1, limit).toFloat()) }
     val rounded by remember { derivedStateOf { power.roundToInt() } }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("Мощность", style = MaterialTheme.typography.titleMedium)
@@ -217,8 +197,8 @@ private fun WorkerControls(workers: Int, enabled: Boolean, onCommit: (Int) -> Un
         value = power,
         onValueChange = { power = it },
         onValueChangeFinished = { if (rounded != workers) onCommit(rounded) },
-        valueRange = 1f..100f,
-        enabled = enabled,
+        valueRange = 1f..maxOf(2, limit).toFloat(),
+        enabled = enabled && limit > 1,
         modifier = Modifier.fillMaxWidth(),
         thumb = {
             Box(Modifier.size(18.dp).background(fill, CircleShape).padding(2.dp)
@@ -227,7 +207,7 @@ private fun WorkerControls(workers: Int, enabled: Boolean, onCommit: (Int) -> Un
         track = { state ->
             Box(Modifier.fillMaxWidth().height(5.dp).drawBehind {
                 val radius = CornerRadius(size.height / 2f)
-                val fraction = ((state.value - 1f) / 99f).coerceIn(0f, 1f)
+                val fraction = if (limit == 1) 1f else ((state.value - 1f) / (limit - 1)).coerceIn(0f, 1f)
                 val width = size.width * fraction
                 drawRoundRect(colors.onSurface.copy(alpha = .14f), cornerRadius = radius)
                 drawRoundRect(fill, topLeft = androidx.compose.ui.geometry.Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f, 0f),
@@ -337,22 +317,13 @@ private fun SocksOptions(store: SettingsStore, enabled: Boolean) {
 }
 
 @Composable
-private fun AdvancedTransportOptions(store: SettingsStore, enabled: Boolean) {
+private fun TransportNetworkOptions(store: SettingsStore, enabled: Boolean) {
     val scope = rememberCoroutineScope()
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (expanded) "Скрыть дополнительные настройки" else "Дополнительные настройки")
-    }
-    AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val obfs by store.obfsMode.collectAsStateWithLifecycle(initialValue = "audio")
         val dns by store.goDnsPreset.collectAsStateWithLifecycle(initialValue = "yandex")
         val custom by store.goDnsCustom.collectAsStateWithLifecycle(initialValue = "")
         val doh by store.goDnsDohCustom.collectAsStateWithLifecycle(initialValue = "")
-        val manual by store.manualPortsEnabled.collectAsStateWithLifecycle(initialValue = false)
-        val dtls by store.serverDtlsPort.collectAsStateWithLifecycle(initialValue = 56000)
         var dnsEditor by remember { mutableStateOf<String?>(null) }
-        var portsEditor by remember { mutableStateOf(false) }
-        AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             MrttChoice("Тип медиапотока", obfs, listOf("audio" to "Аудио", "video" to "Видео"), enabled) {
                 scope.launch { store.saveObfsMode(it) }
             }
@@ -364,9 +335,6 @@ private fun AdvancedTransportOptions(store: SettingsStore, enabled: Boolean) {
             if (dns == "custom" || dns == "doh-custom") TextButton(enabled = enabled, onClick = { dnsEditor = dns }) {
                 Text("Изменить адрес DNS")
             }
-            MrttToggle("Порты вручную", manual, enabled) { scope.launch { store.saveManualPortsEnabled(it) } }
-            if (manual) TextButton(enabled = enabled, onClick = { portsEditor = true }) { Text("Настроить порты") }
-        }
         dnsEditor?.let { kind ->
             var input by remember(kind) { mutableStateOf(if (kind == "custom") custom else doh) }
             val valid = if (kind == "custom") SettingsStore.normalizeGoDnsServers(input).isNotBlank()
@@ -380,19 +348,6 @@ private fun AdvancedTransportOptions(store: SettingsStore, enabled: Boolean) {
                 }) { Text("Сохранить") } },
                 dismissButton = { TextButton(onClick = { dnsEditor = null }) { Text("Отмена") } })
         }
-        if (portsEditor) {
-            var port by remember { mutableStateOf(dtls.toString()) }
-            AlertDialog(onDismissRequest = { portsEditor = false }, title = { Text("Порты") }, text = {
-                SettingsField(port, { port = it.filter(Char::isDigit).take(5) }, "UDP-порт MRTT")
-            }, confirmButton = {
-                val parsed = port.toIntOrNull() ?: 0
-                TextButton(enabled = parsed in 1..65535, onClick = {
-                    scope.launch { store.saveNativePort(parsed) }
-                    portsEditor = false
-                }) { Text("Сохранить") }
-            }, dismissButton = { TextButton(onClick = { portsEditor = false }) { Text("Отмена") } })
-        }
-    }
 }
 
 @Composable

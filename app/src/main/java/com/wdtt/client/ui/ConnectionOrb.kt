@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -96,7 +97,7 @@ internal fun ConnectionOrb(connected: Boolean, busy: Boolean, label: String, mod
             }
             val idleEdge = Path().also { outline(it, 0f, .32f) }
             onDrawBehind {
-                val progress = if (activeMotion) motion.value else 0f
+                val progress = motion.value
                 val active = activity.value
                 if (active > .01f) {
                     drawCircle(glow, radius * 1.55f, center, alpha = active)
@@ -107,9 +108,11 @@ internal fun ConnectionOrb(connected: Boolean, busy: Boolean, label: String, mod
                     }
                 }
                 val path = if (activeMotion) edge.also { outline(it, progress * (2 * PI).toFloat(), .32f + active * .68f) } else idleEdge
-                drawPath(path, body, alpha = if (light) 1f else .5f + active * .5f)
-                drawPath(path, shine)
-                drawPath(path, rim, style = Stroke(width * 1.2f))
+                rotate(progress * 360f, center) {
+                    drawPath(path, body, alpha = if (light) 1f else .5f + active * .5f)
+                    drawPath(path, shine)
+                    drawPath(path, rim, style = Stroke(width * 1.2f))
+                }
                 if (busy) {
                     val ring = radius * 1.14f
                     drawArc(ink, progress * 1080f, 115f, false, center - Offset(ring, ring), Size(ring * 2, ring * 2),

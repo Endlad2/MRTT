@@ -53,6 +53,9 @@ enum class RemoteVersionSource {
     Tag
 }
 
+internal suspend fun checkPublishedMRTTRelease(includePrerelease: Boolean): AppReleaseInfo? =
+    withContext(Dispatchers.IO) { fetchLatestReleaseFromList(includePrerelease) }
+
 suspend fun fetchLatestReleaseInfo(
     localVersion: String? = null,
     includePrerelease: Boolean = false,
@@ -147,6 +150,7 @@ private fun fetchLatestReleaseFromList(includePrerelease: Boolean): AppReleaseIn
         if (json.optBoolean("draft")) continue
         if (!includePrerelease && json.optBoolean("prerelease")) continue
         val release = json.toAppReleaseInfo() ?: continue
+        if (release.versionTag.contains("-legacy", ignoreCase = true)) continue
         if (bestRelease == null || isNewerVersion(bestRelease.versionTag, release.versionTag, includePrerelease)) {
             bestRelease = release
         }

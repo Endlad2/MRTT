@@ -63,12 +63,13 @@ def capture(version, name):
 
 def launch(apk, package):
     adb("install", "-g", apk)
+    adb("shell", "cmd", "deviceidle", "whitelist", f"+{package}")
     adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
     for _ in range(4):
         page = nodes()
         if any(node.get("text") == "Профили" for node in page):
             return
-        close = next((node for node in page if node.get("text") in ("Нет", "Не сейчас", "Отмена", "Понятно", "Закрыть")), None)
+        close = next((node for node in page if node.get("text") in ("Нет", "Не сейчас", "Отмена", "Понятно", "Закрыть", "Deny", "Close app", "Not now")), None)
         if close is not None:
             tap_node(close)
         else:
@@ -91,14 +92,18 @@ def exercise(version, apk, package):
     find("Новый сервер")
     capture(version, "server-form")
     if version == "dev":
-        tap("Дополнительные параметры")
+        find("DNS 1")
+        find("DNS 2")
         find("Отмена")
         find("Сохранить")
-        capture(version, "server-form-expanded")
     tap("Отмена")
     tap("Транспорт")
     capture(version, "transport")
     if version == "dev":
+        tap("MAX")
+        find("Для MAX нужна серверная привязка из ссылки MRTT.")
+        tap("VK")
+        find("Мой аккаунт VK")
         tap("Серверная привязка")
         find("Сначала выберите профиль со ссылкой MRTT.")
         find("Свой аккаунт")

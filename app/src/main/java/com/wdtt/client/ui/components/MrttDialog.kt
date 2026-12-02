@@ -19,8 +19,8 @@ internal fun MrttDialog(
     onDismissRequest: () -> Unit,
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
-    confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable () -> Unit = {},
+    confirmButton: @Composable RowScope.() -> Unit,
+    dismissButton: @Composable RowScope.() -> Unit = {},
 ) {
     val theme = MaterialTheme.colorScheme
     val maxHeight = (LocalConfiguration.current.screenHeightDp - 40).coerceAtLeast(160).dp

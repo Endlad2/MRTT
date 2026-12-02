@@ -28,4 +28,11 @@ class ProfileTurnBindingsTest {
     fun oldBindingDefaultsToServerAccount() {
         assertTrue(ProfileTurnBindings.parse(grant("vk").encode()).serverSelected)
     }
+
+    @Test
+    fun serverGrantCapsWorkersInsteadOfForcingItsMaximum() {
+        assertEquals(7, grant("max").workerCount(7))
+        assertEquals(20, grant("max").workerCount(100))
+        assertEquals(1, grant("vk").workerCount(0))
+    }
 }

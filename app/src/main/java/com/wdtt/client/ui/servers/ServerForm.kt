@@ -3,15 +3,12 @@ package com.wdtt.client.ui
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -44,8 +41,28 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
     )
     var form by remember(serverId) { mutableStateOf(initial) }
     var udp by remember(serverId) { mutableStateOf(initial.dtlsPort.toString()) }
-    var advanced by remember(serverId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    val pickKey = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val key = withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
+                        val buffer = CharArray(4096)
+                        val output = StringBuilder()
+                        while (true) {
+                            val n = reader.read(buffer)
+                            if (n < 0) break
+                            require(output.length + n <= 65_536)
+                            output.append(buffer, 0, n)
+                        }
+                        output.toString().trim().also { require(it.lineSequence().first().matches(Regex("-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"))) }
+                    }
+                }
+                form = form.copy(sshPrivateKey = key, sshKeyName = "SSH-ключ из файла")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Toast.makeText(context, "Не удалось прочитать приватный SSH-ключ", Toast.LENGTH_SHORT).show() }
+        }
+    }
     val ports = listOf(form.sshPort, udp).map { it.toIntOrNull() ?: 0 }
     val valid = form.ip.isNotBlank() && form.sshLogin.isNotBlank() &&
         ports.all { it in 1..65535 } &&
@@ -66,6 +83,8 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 ConnectionModeSwitch(listOf(ConnectionModeOption("password", "Пароль"), ConnectionModeOption("key", "SSH-ключ")),
                     if (form.sshUseKey) "key" else "password", !saving, { form = form.copy(sshUseKey = it == "key") })
                 if (form.sshUseKey) {
+                    OutlinedButton(onClick = { pickKey.launch("*/*") }, modifier = Modifier.fillMaxWidth(),
+                        enabled = !saving, shape = CircleShape) { Text("Выбрать файл SSH-ключа") }
                     OutlinedTextField(form.sshPrivateKey, { form = form.copy(sshPrivateKey = it) },
                          label = { Text("Приватный ключ (PEM / OpenSSH)") }, minLines = 3, maxLines = 5,
                          shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
@@ -75,19 +94,14 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 }
                 ServerField(udp, { udp = it.filter(Char::isDigit).take(5) }, "UDP-порт")
                 ServerField(form.adminPassword, { form = form.copy(adminPassword = it) }, "Пароль владельца", secret = true)
-                TextButton(onClick = { advanced = !advanced }) { Text("Дополнительные параметры") }
-                AnimatedVisibility(advanced, enter = expandVertically(), exit = shrinkVertically()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
-                        ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
-                    }
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
+                    ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
                 }
             }
         },
         confirmButton = {
-            Button(enabled = valid && !saving, shape = CircleShape, onClick = {
+            Button(enabled = valid && !saving, shape = CircleShape, modifier = Modifier.weight(1f).heightIn(min = 52.dp), onClick = {
                 saving = true
                 val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], manualPortsEnabled = ports[1] != 56000)
                 scope.launch {
@@ -105,7 +119,8 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 }
             }) { Text("Сохранить") }
         },
-        dismissButton = { OutlinedButton(enabled = !saving, shape = CircleShape, onClick = onClose) { Text("Отмена") } },
+        dismissButton = { OutlinedButton(enabled = !saving, shape = CircleShape,
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp), onClick = onClose) { Text("Отмена") } },
     )
 }
 

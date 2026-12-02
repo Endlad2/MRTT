@@ -410,7 +410,7 @@ object TunnelManager {
                     return@launch
                 }
 
-                val totalWorkers = binding?.workers
+                val totalWorkers = binding?.workerCount(params.workersPerHash)
                     ?: params.workersPerHash.coerceIn(1, SettingsStore.VK_ACCOUNT_MAX_WORKERS)
                 updateLog("config_info", binding?.let { "${it.label}, потоков=$totalWorkers" }
                     ?: "Аккаунт VK, потоков=$totalWorkers", 1)

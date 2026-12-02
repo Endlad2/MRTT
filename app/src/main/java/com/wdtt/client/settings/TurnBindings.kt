@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.net.URI
 import java.util.Base64
+import kotlinx.coroutines.flow.first
 
 internal class TurnBindingConfig private constructor(
     val provider: String,
@@ -14,6 +15,7 @@ internal class TurnBindingConfig private constructor(
     val workers: Int,
     val pin: String,
 ) {
+    fun workerCount(requested: Int): Int = requested.coerceIn(1, workers)
     val label: String get() = if (provider == "max") "Серверная привязка MAX" else "Серверная привязка VK"
 
     fun applyTo(environment: MutableMap<String, String>) {
@@ -90,9 +92,19 @@ internal class TurnBindings(context: Context) {
     private val values = context.applicationContext.getSharedPreferences("server_turn_bindings", Context.MODE_PRIVATE)
     private val secrets = SecureStringStore(context)
     private val profiles = ProfilesStore(context)
+    private val settings = SettingsStore(context)
 
-    suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? =
-        storedOptions(profileId, peer)?.takeIf { it.serverSelected }?.active?.also { requirePeer(it, peer) }
+    suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? {
+        val saved = storedOptions(profileId, peer)
+        val provider = settings.transportProvider(profileId).first() ?: saved?.selected ?: "vk"
+        if (saved?.serverSelected == true) {
+            return checkNotNull(saved.grants.firstOrNull { it.provider == provider }) {
+                "В этом профиле нет серверного доступа ${provider.uppercase()}."
+            }.also { requirePeer(it, peer) }
+        }
+        check(provider == "vk") { "Для MAX нужна серверная привязка из ссылки MRTT." }
+        return null
+    }
 
     suspend fun options(profileId: String, peer: String): ProfileTurnBindings? =
         storedOptions(profileId, peer)?.also { requirePeer(it.active, peer) }
