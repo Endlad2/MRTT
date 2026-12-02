@@ -206,10 +206,6 @@ func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	vkHash := r.FormValue("vk_hash")
-	if vkHash == "" {
-		writeAdminError(w, http.StatusBadRequest, "vk_hash is required")
-		return
-	}
 	days := 30
 	if v := r.FormValue("days"); v != "" {
 		parsed, err := strconv.Atoi(v)
@@ -323,13 +319,7 @@ func handleAdminUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		entry.Label = r.FormValue("label")
 	}
 	if r.Form.Has("vk_hash") {
-		vkHash := r.FormValue("vk_hash")
-		if vkHash == "" {
-			dbMutex.Unlock()
-			writeAdminError(w, http.StatusBadRequest, "vk_hash cannot be empty")
-			return
-		}
-		entry.VkHash = vkHash
+		entry.VkHash = r.FormValue("vk_hash")
 	}
 	if r.Form.Has("max_devices") {
 		parsed, err := strconv.Atoi(r.FormValue("max_devices"))

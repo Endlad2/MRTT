@@ -141,7 +141,8 @@ internal fun BindingDialog(profileId: String, peer: String, initialProvider: Str
     var message by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val bindings = remember(context) { TurnBindings(context) }
-    var linked by remember(bindings, profileId, peer) { mutableStateOf(bindings.hasBinding(profileId, peer)) }
+    var linked by remember(bindings, profileId, peer) { mutableStateOf(false) }
+    LaunchedEffect(bindings, profileId, peer) { linked = bindings.hasBinding(profileId, peer) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Серверная привязка") },

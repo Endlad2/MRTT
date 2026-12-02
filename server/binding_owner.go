@@ -1,0 +1,128 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+)
+
+func (s *maxAccountStore) listAccounts() (map[string]string, error) {
+	files, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	accounts := make(map[string]string)
+	for _, file := range files {
+		name := file.Name()
+		if !file.Type().IsRegular() || filepath.Ext(name) != ".enc" {
+			continue
+		}
+		id := name[:len(name)-4]
+		if !maxAccountID.MatchString(id) {
+			continue
+		}
+		account, err := s.load(id)
+		if err != nil {
+			continue
+		}
+		accounts[id] = "max"
+		if account.Transport == "vk" {
+			accounts[id] = "vk"
+		}
+	}
+	return accounts, nil
+}
+
+func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[string]string, error) {
+	var request struct {
+		Accounts []string `json:"accounts"`
+		Peer     string   `json:"peer"`
+		Days     int      `json:"days"`
+		Password string   `json:"password"`
+	}
+	if json.NewDecoder(io.LimitReader(input, 4096)).Decode(&request) != nil ||
+		len(request.Accounts) < 1 || len(request.Accounts) > 2 || request.Days < 1 || request.Days > 365 ||
+		len(request.Password) == 0 || len(request.Password) > 256 {
+		return nil, errors.New("invalid binding request")
+	}
+	host, port, err := net.SplitHostPort(request.Peer)
+	portNum, portErr := strconv.Atoi(port)
+	if err != nil || host == "" || len(host) > 253 || portErr != nil || portNum < 1 || portNum > 65535 {
+		return nil, errors.New("invalid binding peer")
+	}
+	lock, err := lockServerFile(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	registry, err := readBindingRegistry(path)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]string)
+	now := time.Now()
+	for key, grant := range registry.Grants {
+		if grant.ExpiresAt <= now.Unix() {
+			delete(registry.Grants, key)
+		}
+	}
+	for _, id := range request.Accounts {
+		if !maxAccountID.MatchString(id) {
+			return nil, errors.New("invalid account ID")
+		}
+		account, err := s.load(id)
+		if err != nil {
+			return nil, err
+		}
+		provider := "max"
+		if account.Transport == "vk" {
+			provider = "vk"
+		}
+		if result[provider] != "" || registry.Sockets[provider] != "" {
+			return nil, errors.New("expected one built-in account per provider")
+		}
+		var secret [32]byte
+		rand.Read(secret[:])
+		digest := sha256.Sum256(secret[:])
+		registry.Grants[hex.EncodeToString(digest[:])] = bindingGrant{
+			Provider: provider, Account: id, Peer: request.Peer,
+			ExpiresAt: now.Add(time.Duration(request.Days) * 24 * time.Hour).Unix(), PasswordID: wrapKeyID(request.Password),
+		}
+		result[provider] = base64.RawURLEncoding.EncodeToString(secret[:])
+	}
+	data, err := json.Marshal(registry)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 2<<20 {
+		return nil, errors.New("binding registry is full")
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".turn-bindings-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.Write(data); err != nil {
+		return nil, err
+	}
+	if err := file.Sync(); err != nil {
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return nil, err
+	}
+	return result, nil
+}

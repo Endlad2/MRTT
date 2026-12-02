@@ -28,6 +28,7 @@ type maxAccount struct {
 	UserAgent      map[string]string `json:"user_agent"`
 	ConversationID string            `json:"conversation_id"`
 	GroupID        string            `json:"group_id,omitempty"`
+	LastRepair     int64             `json:"last_repair,omitempty"`
 }
 
 func (a maxAccount) valid() bool {
@@ -159,6 +160,13 @@ func (s *maxAccountStore) importAccount(id string, from io.Reader) error {
 		return errors.New("MAX: expected one account JSON object on stdin")
 	}
 	defer clear(data)
+	previous, err := s.load(id)
+	if err == nil && (previous.Transport == "vk") != (account.Transport == "vk") {
+		return errors.New("account ID already belongs to a different provider")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return s.save(id, account)
 }
 
@@ -210,15 +218,33 @@ func (p *accountBindingProvider) lease(ctx context.Context, grant bindingGrant) 
 	if (grant.Provider == "vk") != (account.Transport == "vk") {
 		return lease, errors.New("TURN binding: account belongs to another provider")
 	}
+	var fetch func(maxAccount) (bindingLease, error)
 	if grant.Provider == "vk" {
-		return p.vkLease(ctx, grant, account)
+		fetch = func(a maxAccount) (bindingLease, error) { return p.vkLease(ctx, grant, a) }
+	} else {
+		fetch = func(a maxAccount) (bindingLease, error) {
+			token, err := p.auth.callToken(ctx, a, func(rotated string) error {
+				account.Token = rotated
+				return p.store.save(grant.Account, account)
+			})
+			if err != nil {
+				return lease, err
+			}
+			a.Token = account.Token
+			return p.callLease(ctx, grant, a, token)
+		}
 	}
-	token, err := p.auth.callToken(ctx, account, func(rotated string) error {
-		account.Token = rotated
-		return p.store.save(grant.Account, account)
-	})
-	if err != nil {
+	lease, err = fetch(account)
+	if !errors.Is(err, errCallsGone) || account.ConversationID == "" ||
+		(account.Transport != "vk" && account.GroupID == "") || time.Now().Unix()-account.LastRepair < 300 {
 		return lease, err
 	}
-	return p.callLease(ctx, grant, account, token)
+	// Retain the old configuration until the provider confirms a new call.
+	account.LastRepair = time.Now().Unix()
+	if err := p.store.save(grant.Account, account); err != nil {
+		return lease, err
+	}
+	repair := account
+	repair.ConversationID = ""
+	return fetch(repair)
 }

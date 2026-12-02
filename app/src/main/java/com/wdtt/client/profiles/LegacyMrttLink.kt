@@ -2,6 +2,8 @@ package com.wdtt.client
 
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.SecureRandom
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -31,7 +33,8 @@ internal object LegacyMrttLink {
                 val value = decode(field.substring(separator + 1))
                 require(fields.put(key, value) == null)
             }
-            require(fields["v"] == "2")
+            val version = fields["v"]
+            require(version == "2" || version == "3")
             val host = fields.getValue("host").removeSurrounding("[", "]")
             val port = fields.getValue("peer").toInt()
             val displayHost = if (':' in host) "[$host]" else host
@@ -41,6 +44,10 @@ internal object LegacyMrttLink {
             val password = fields["password"].orEmpty()
             require(password.length <= 256 &&
                 password.none { it.isISOControl() || it == '|' })
+            val binding = if (version == "3") {
+                require(password.isNotBlank())
+                fields.getValue("binding").also { require(ProfileTurnBindings.parse(it).active.peer == "$displayHost:$port") }
+            } else null
             ConnectionProfile(
                 id = UUID.randomUUID().toString(),
                 name = fields["name"]?.takeIf { it.isNotBlank() }?.take(100) ?: "MRTT $host",
@@ -49,8 +56,33 @@ internal object LegacyMrttLink {
                 workersPerHash = fields["workers"]?.toIntOrNull()?.coerceIn(1, 100) ?: 9,
                 listenPort = fields["client"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 9000,
                 password = password,
+                diagKey = fields["dk"].orEmpty().take(512),
+                importedBinding = binding,
             )
         }.getOrNull()
+    }
+
+    fun shareProfile(name: String, password: String, binding: ProfileTurnBindings): String =
+        shareProfile(ConnectionProfile("", name, binding.active.peer, "", binding.active.workers, 9000, password), binding)
+
+    fun shareProfile(profile: ConnectionProfile, binding: ProfileTurnBindings? = null): String {
+        require(binding == null || binding.active.peer == profile.peer)
+        val address = URI("udp://${profile.peer}")
+        val fields = linkedMapOf("v" to if (binding == null) "2" else "3", "name" to profile.name.take(100),
+            "host" to requireNotNull(address.host), "peer" to address.port.toString(), "password" to profile.password,
+            "client" to profile.listenPort.toString(), "workers" to profile.workersPerHash.toString())
+        if (profile.diagKey.isNotBlank()) fields["dk"] = profile.diagKey
+        if (binding != null) fields["binding"] = binding.encode()
+        val query = fields.entries.joinToString("&") { (key, value) -> "$key=${URLEncoder.encode(value, "UTF-8")}" }
+        return (SCHEME + encrypt("connect?$query")).also { require(importProfile(it) != null) }
+    }
+
+    fun shareSubscription(name: String, links: List<Pair<String, String>>): String {
+        require(links.size in 1..1000)
+        val entries = org.json.JSONArray()
+        links.forEach { (label, link) -> entries.put(org.json.JSONObject().put("name", label.take(100)).put("link", link)) }
+        return (SUBSCRIPTION_SCHEME + encrypt(org.json.JSONObject().put("v", 1).put("name", name.take(100))
+            .put("links", entries).toString())).also { require(it.length <= 512_000) }
     }
 
     fun importSubscription(link: String): ParsedRemoteSubscription? {
@@ -78,6 +110,13 @@ internal object LegacyMrttLink {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, formatKey, GCMParameterSpec(128, envelope, 0, 12))
         return cipher.doFinal(envelope, 12, envelope.size - 12).toString(Charsets.UTF_8)
+    }
+
+    private fun encrypt(payload: String): String {
+        val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, formatKey, GCMParameterSpec(128, nonce))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(nonce + cipher.doFinal(payload.toByteArray(Charsets.UTF_8)))
     }
 
     private fun decode(value: String): String = URLDecoder.decode(value, Charsets.UTF_8.name())

@@ -120,7 +120,7 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 	secret := bytes.Repeat([]byte{7}, 32)
 	digest := sha256.Sum256(secret)
 	registry := bindingRegistry{Grants: map[string]bindingGrant{
-		hex.EncodeToString(digest[:]): {"max", "assigned", "vpn.example.test:56000", time.Now().Add(time.Hour).Unix()},
+		hex.EncodeToString(digest[:]): {Provider: "max", Account: "assigned", Peer: "vpn.example.test:56000", ExpiresAt: time.Now().Add(time.Hour).Unix()},
 	}}
 	raw, _ := json.Marshal(registry)
 	registryPath := filepath.Join(dir, "bindings.json")

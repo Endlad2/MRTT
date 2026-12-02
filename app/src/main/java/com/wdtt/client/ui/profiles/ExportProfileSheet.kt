@@ -30,10 +30,10 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.wdtt.client.ConnectionProfile
 import com.wdtt.client.PeerAddress
+import com.wdtt.client.LegacyMrttLink
+import com.wdtt.client.TurnBindings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URLEncoder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,44 +43,27 @@ fun ExportProfileSheet(
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    val link = remember(profile, serverDtlsPort) {
+    val link by produceState<String?>(null, profile, serverDtlsPort) {
         val exportPeer = PeerAddress.ensurePort(profile.peer, serverDtlsPort)
-        val nameEsc = URLEncoder.encode(profile.name, "UTF-8")
-        val peerEsc = URLEncoder.encode(exportPeer, "UTF-8")
-        val hashesEsc = URLEncoder.encode(profile.vkHashes, "UTF-8")
-        val passEsc = URLEncoder.encode(profile.password, "UTF-8")
-        val dkPart = if (profile.diagKey.isNotBlank()) "&dk=" + URLEncoder.encode(profile.diagKey, "UTF-8") else ""
-        "qwdtt://config?name=$nameEsc&peer=$peerEsc&hashes=$hashesEsc&workers=${profile.workersPerHash}&port=${profile.listenPort}&pass=$passEsc$dkPart"
+        value = withContext(Dispatchers.IO) { runCatching {
+            LegacyMrttLink.shareProfile(profile.copy(peer = exportPeer), TurnBindings(context).options(profile.id, exportPeer))
+        }.getOrNull() }
     }
 
     LaunchedEffect(link) {
-        scope.launch(Dispatchers.Default) {
-            val bmp = generateQrCode(link, 600)
-            withContext(Dispatchers.Main) {
-                qrBitmap = bmp
-            }
-        }
+        qrBitmap = withContext(Dispatchers.Default) { link?.let { generateQrCode(it, 600) } }
     }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null) {
+        val text = link
+        if (uri != null && text != null) {
             try {
-                val json = org.json.JSONObject().apply {
-                    put("name", profile.name)
-                    put("peer", PeerAddress.ensurePort(profile.peer, serverDtlsPort))
-                    put("vkHashes", profile.vkHashes)
-                    put("workersPerHash", profile.workersPerHash)
-                    put("listenPort", profile.listenPort)
-                    put("password", profile.password)
-                    if (profile.diagKey.isNotBlank()) put("diagKey", profile.diagKey)
-                }.toString(2)
                 context.contentResolver.openOutputStream(uri)?.use {
-                    it.write(json.toByteArray())
+                    it.write(text.toByteArray())
                 }
                 Toast.makeText(context, "Файл сохранен", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
@@ -155,9 +138,11 @@ fun ExportProfileSheet(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Button(
+                    enabled = link != null,
                     onClick = {
+                        val text = link ?: return@Button
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("WDTT Profile", link))
+                        clipboard.setPrimaryClip(ClipData.newPlainText("MRTT", text))
                         Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.weight(1f).height(50.dp),
@@ -170,6 +155,7 @@ fun ExportProfileSheet(
                 }
 
                 Button(
+                    enabled = link != null,
                     onClick = {
                         createDocumentLauncher.launch("${profile.name}.conf")
                     },

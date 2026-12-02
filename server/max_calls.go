@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+var errCallsGone = errors.New("provider call no longer exists")
+
 func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGrant, account maxAccount, token string) (bindingLease, error) {
 	var lease bindingLease
 	sessionData, _ := json.Marshal(map[string]any{
@@ -91,6 +93,9 @@ func (p *accountBindingProvider) postProviderForm(ctx context.Context, endpoint,
 	if err != nil || len(raw) > maxCallsResponse || response.StatusCode != http.StatusOK ||
 		json.Unmarshal(raw, &out) != nil || len(out) == 0 {
 		return nil, fmt.Errorf("Calls %s: invalid response", method)
+	}
+	if method == "vchat.getConversationParams" && (string(out["error_code"]) == "951" || string(out["error_code"]) == `"951"`) {
+		return nil, errCallsGone
 	}
 	for _, field := range []string{"error", "error_code", "error_msg"} {
 		switch string(out[field]) {

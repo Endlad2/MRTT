@@ -71,13 +71,15 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
     val ready = profileId.isNotBlank() && endpoint.isNotBlank()
     var bindingDialog by remember(profileId, endpoint) { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    val binding by produceState<TurnBindingConfig?>(null, profileId, endpoint, revision) {
+    val bindings by produceState<ProfileTurnBindings?>(null, profileId, endpoint, revision) {
         value = null
-        value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).forProfile(profileId, endpoint) }.getOrNull() }
+        value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).options(profileId, endpoint) }.getOrNull() }
     }
+    val binding = bindings?.active
     val provider = binding?.provider ?: "vk"
     var message by remember { mutableStateOf("") }
     var loginBusy by remember { mutableStateOf(false) }
+    var checking by remember(profileId, endpoint) { mutableStateOf(false) }
     var vkSignedIn by remember { mutableStateOf(VkAuthWebViewManager.hasVkSessionCookie()) }
 
     Column(
@@ -94,13 +96,34 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                         label = { Text(label, fontWeight = if (provider == id) FontWeight.Bold else FontWeight.Medium) },
                         onClick = {
                             if (!ready) onOpenProfiles()
-                            else if (provider != id) bindingDialog = id
+                            else if (provider != id) scope.launch {
+                                val changed = withContext(Dispatchers.IO) {
+                                    runCatching { TurnBindings(context).select(profileId, endpoint, id) }.getOrDefault(false)
+                                }
+                                if (changed) revision++ else bindingDialog = id
+                            }
                         },
                     )
                 }
             }
             Text("Выберите транспорт для подключения.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            bindings?.grants.orEmpty().forEach { grant ->
+                TextButton(enabled = enabled && !checking, onClick = {
+                    val id = profileId
+                    scope.launch {
+                        checking = true
+                        try {
+                            val profile = withContext(Dispatchers.IO) { profiles.getProfileOnce(id) }
+                            val rtt = profile?.let { PingHelper.measurePing(context, it.copy(peer = endpoint), grant.provider) } ?: -1
+                            message = if (rtt >= 0) "${grant.provider.uppercase()}: доступен ($rtt мс)."
+                            else "${grant.provider.uppercase()}: проверка не прошла. Владелец может обновить привязку на сервере."
+                        } finally { checking = false }
+                    }
+                }) { Text("Проверить и обновить ${grant.provider.uppercase()}") }
+            }
+            if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
 
         AnimatedVisibility(provider == "max", enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -145,7 +168,6 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                 TextButton(enabled = enabled && ready, onClick = { bindingDialog = "vk" }) {
                     Text(if (binding != null) "Изменить привязку VK" else "Серверная привязка VK")
                 }
-                if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 HorizontalDivider()
             }
 

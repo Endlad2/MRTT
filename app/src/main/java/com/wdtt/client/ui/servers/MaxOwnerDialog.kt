@@ -28,10 +28,10 @@ private val groupIdPattern = Regex("-?[0-9]{1,63}")
 private val accountIdPattern = Regex("[A-Za-z0-9_-]{1,64}")
 
 @Composable
-internal fun MaxOwnerDialog(server: ManagedServer, onClose: () -> Unit) {
+internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var account by remember { mutableStateOf("max-owner") }
+    var account by remember { mutableStateOf(existingId ?: "max-owner") }
     var group by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -39,11 +39,11 @@ internal fun MaxOwnerDialog(server: ManagedServer, onClose: () -> Unit) {
     var view by remember { mutableStateOf<WebView?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("Привязать MAX · ${server.name.ifBlank { server.ip }}") },
+        title = { Text("${if (existingId == null) "Привязать" else "Обновить"} MAX · ${server.name.ifBlank { server.ip }}") },
         text = {
             Column {
                 if (!opened) {
-                    OutlinedTextField(account, { account = it.take(64) }, label = { Text("ID аккаунта на VPS") }, singleLine = true)
+                    OutlinedTextField(account, { account = it.take(64) }, enabled = existingId == null, label = { Text("ID аккаунта на VPS") }, singleLine = true)
                     OutlinedTextField(group, { group = it.take(64) }, label = { Text("ID группы MAX") }, singleLine = true)
                     Text("Войдите в свой аккаунт. Сессия будет сохранена на VPS по SSH. При первой настройке служба MRTT перезапустится.")
                 } else {
@@ -115,7 +115,7 @@ internal fun MaxOwnerDialog(server: ManagedServer, onClose: () -> Unit) {
                                     try {
                                         withContext(Dispatchers.IO) {
                                             ManagedServerSSH.connect(context, server).use { ssh ->
-                                                ssh.runRoot(maxImportCommand(accountId), body)
+                                                ssh.runRoot(providerImportCommand(accountId), body)
                                             }
                                         }
                                     } finally {
@@ -142,7 +142,7 @@ internal fun MaxOwnerDialog(server: ManagedServer, onClose: () -> Unit) {
     )
 }
 
-private fun maxImportCommand(id: String): String = """
+internal fun providerImportCommand(id: String): String = """
     set -eu
     umask 077
     test -x /usr/local/bin/wdtt-server
@@ -167,7 +167,7 @@ private fun maxImportCommand(id: String): String = """
     fi
     if [ "${'$'}restart" = 1 ]; then systemctl restart wdtt; fi
     systemctl is-active --quiet wdtt
-""".trimIndent()
+""".trimIndent().also { require(accountIdPattern.matches(id)) }
 
 private val readMAXSession = """
     (() => {

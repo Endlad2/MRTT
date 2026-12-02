@@ -2,7 +2,9 @@ package com.wdtt.client
 
 import android.content.Context
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.URI
+import java.util.Base64
 
 internal class TurnBindingConfig private constructor(
     val provider: String,
@@ -10,6 +12,7 @@ internal class TurnBindingConfig private constructor(
     val endpoint: String,
     val grant: String,
     val workers: Int,
+    val pin: String,
 ) {
     val label: String get() = if (provider == "max") "Серверная привязка MAX" else "Серверная привязка VK"
 
@@ -17,7 +20,11 @@ internal class TurnBindingConfig private constructor(
         environment["MRTT_BINDING_PROVIDER"] = provider
         environment["MRTT_BINDING_URL"] = endpoint
         environment["MRTT_BINDING_GRANT"] = grant
+        if (pin.isNotEmpty()) environment["MRTT_BINDING_PIN"] = pin
     }
+
+    fun encode(): String = JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
+        .put("grant", grant).put("workers", workers).put("pin", pin).toString()
 
     companion object {
         fun parse(text: String): TurnBindingConfig {
@@ -28,6 +35,7 @@ internal class TurnBindingConfig private constructor(
             val endpoint = json.getString("url")
             val grant = json.getString("grant")
             val workers = json.optInt("workers", 20)
+            val pin = json.optString("pin")
             val url = URI(endpoint)
             val target = URI("udp://$peer")
             require(
@@ -36,9 +44,38 @@ internal class TurnBindingConfig private constructor(
                     target.rawPath.isNullOrEmpty() && target.rawQuery == null && target.rawFragment == null &&
                     url.scheme == "https" && url.host != null && url.rawUserInfo == null &&
                     url.rawPath == "/api/turn-binding" && url.rawQuery == null && url.rawFragment == null &&
-                    grant.matches(Regex("[A-Za-z0-9_-]{43}"))
+                    grant.matches(Regex("[A-Za-z0-9_-]{43}")) &&
+                    (pin.isEmpty() || pin.startsWith("sha256/") && Base64.getDecoder().decode(pin.removePrefix("sha256/")).size == 32)
             )
-            return TurnBindingConfig(provider, peer, endpoint, grant, workers)
+            return TurnBindingConfig(provider, peer, endpoint, grant, workers, pin)
+        }
+    }
+}
+
+internal class ProfileTurnBindings(val selected: String, val grants: List<TurnBindingConfig>, val defaultTunnel: Boolean = false) {
+    init {
+        require(grants.size in 1..2 && grants.map { it.provider }.distinct().size == grants.size)
+        require(grants.any { it.provider == selected } && grants.map { it.peer }.distinct().size == 1)
+    }
+
+    val active: TurnBindingConfig get() = grants.first { it.provider == selected }
+
+    fun encode(): String = JSONObject().put("selected", selected)
+        .put("bindings", JSONArray(grants.map { JSONObject(it.encode()) })).put("default_tunnel", defaultTunnel).toString()
+
+    companion object {
+        fun parse(text: String): ProfileTurnBindings {
+            require(text.length <= 8192)
+            val json = JSONObject(text)
+            val entries = json.optJSONArray("bindings")
+            if (entries == null) {
+                val single = TurnBindingConfig.parse(text)
+                return ProfileTurnBindings(single.provider, listOf(single))
+            }
+            require(entries.length() in 1..2)
+            return ProfileTurnBindings(json.getString("selected"), List(entries.length()) {
+                TurnBindingConfig.parse(entries.getJSONObject(it).toString())
+            }, json.optBoolean("default_tunnel"))
         }
     }
 }
@@ -46,31 +83,45 @@ internal class TurnBindingConfig private constructor(
 internal class TurnBindings(context: Context) {
     private val values = context.applicationContext.getSharedPreferences("server_turn_bindings", Context.MODE_PRIVATE)
     private val secrets = SecureStringStore(context)
+    private val profiles = ProfilesStore(context)
 
-    fun forProfile(profileId: String, peer: String): TurnBindingConfig? {
+    suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? = options(profileId, peer)?.active
+
+    suspend fun options(profileId: String, peer: String): ProfileTurnBindings? {
         if (profileId.isBlank()) return null
-        val encrypted = values.getString("profile:$profileId", null)
+        val encrypted = profiles.encryptedBinding(profileId) ?: values.getString("profile:$profileId", null)
         if (encrypted == null) {
             check(!values.contains(peer)) { "Переимпортируйте прежнюю серверную привязку в этот профиль." }
             return null
         }
         val plain = checkNotNull(secrets.decrypt(encrypted)) { "Ключ привязки недоступен. Импортируйте его снова." }
-        return TurnBindingConfig.parse(plain).also {
-            check(it.peer == peer) { "Адрес профиля изменился. Импортируйте привязку заново." }
+        return ProfileTurnBindings.parse(plain).also {
+            check(it.active.peer == peer) { "У привязки другой адрес или порт подключения." }
         }
     }
 
-    fun save(profileId: String, peer: String, text: String, expectedProvider: String): TurnBindingConfig {
+    suspend fun save(profileId: String, peer: String, text: String, expectedProvider: String): TurnBindingConfig {
         val config = TurnBindingConfig.parse(text)
         require(profileId.isNotBlank() && config.provider == expectedProvider && config.peer == peer)
-        check(values.edit().putString("profile:$profileId", secrets.encrypt(text)).remove(peer).commit())
+        val previous = runCatching { options(profileId, peer) }.getOrNull()
+        val grants = previous?.grants.orEmpty().filterNot { it.provider == config.provider } + config
+        profiles.updateBinding(profileId, secrets.encrypt(ProfileTurnBindings(config.provider, grants, previous?.defaultTunnel == true).encode()))
+        values.edit().remove("profile:$profileId").remove(peer).apply()
         return config
     }
 
-    fun remove(profileId: String, peer: String) {
-        check(values.edit().remove("profile:$profileId").remove(peer).commit())
+    suspend fun select(profileId: String, peer: String, provider: String): Boolean {
+        val options = options(profileId, peer) ?: return false
+        if (options.grants.none { it.provider == provider }) return false
+        profiles.updateBinding(profileId, secrets.encrypt(ProfileTurnBindings(provider, options.grants, options.defaultTunnel).encode()))
+        return true
     }
 
-    fun hasBinding(profileId: String, peer: String): Boolean =
-        values.contains("profile:$profileId") || values.contains(peer)
+    suspend fun remove(profileId: String, peer: String) {
+        check(values.edit().remove("profile:$profileId").remove(peer).commit())
+        profiles.updateBinding(profileId, null)
+    }
+
+    suspend fun hasBinding(profileId: String, peer: String): Boolean =
+        profiles.encryptedBinding(profileId) != null || values.contains("profile:$profileId") || values.contains(peer)
 }

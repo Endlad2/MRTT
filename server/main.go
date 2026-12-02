@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -51,6 +52,8 @@ func main() {
 	maxAccounts := flag.String("provider-accounts-dir", "", "закрытая директория зашифрованных аккаунтов VK/MAX")
 	maxKeyFile := flag.String("provider-key-file", "", "файл ключа шифрования аккаунтов (32 байта в base64)")
 	maxImport := flag.String("provider-import", "", "импортировать аккаунт с указанным ID из stdin и выйти")
+	providerList := flag.Bool("provider-list", false, "вывести идентификаторы привязанных аккаунтов")
+	issueBinding := flag.Bool("issue-turn-binding", false, "выдать ключи MRTT по JSON из stdin")
 	flag.StringVar(maxAccounts, "max-accounts-dir", "", "совместимость: --provider-accounts-dir")
 	flag.StringVar(maxKeyFile, "max-key-file", "", "совместимость: --provider-key-file")
 	flag.StringVar(maxImport, "max-import", "", "совместимость: --provider-import")
@@ -73,13 +76,33 @@ func main() {
 		}
 	}
 	var accountProvider *accountBindingProvider
-	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" {
+	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" || *providerList || *issueBinding {
 		store, err := openMAXAccountStore(*maxAccounts, *maxKeyFile)
 		if err != nil {
 			log.Fatal(err)
 		}
 		if *maxImport != "" {
 			if err := store.importAccount(*maxImport, os.Stdin); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+		if *providerList {
+			accounts, err := store.listAccounts()
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(accounts); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+		if *issueBinding {
+			issued, err := store.issueBindings(*bindings, os.Stdin)
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(issued); err != nil {
 				log.Fatal(err)
 			}
 			return

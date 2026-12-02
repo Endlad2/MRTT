@@ -29,7 +29,8 @@ data class ConnectionProfile(
     val groupId: String = "",
     val useGlobalHashes: Boolean = vkHashes.isBlank(),
     /** Ключ диагностики сервера (dk= из ссылки бота), пусто — нет. */
-    val diagKey: String = ""
+    val diagKey: String = "",
+    @Transient internal val importedBinding: String? = null,
 )
 
 data class ProfileGroup(
@@ -69,6 +70,7 @@ class ProfilesStore(context: Context) {
         private fun trafficKey(id: String) = androidx.datastore.preferences.core.doublePreferencesKey("profile_traffic_$id")
         private fun groupIdKey(id: String) = stringPreferencesKey("profile_group_id_$id")
         private fun diagKeyKey(id: String) = stringPreferencesKey("profile_diag_key_enc_$id")
+        private fun bindingKey(id: String) = stringPreferencesKey("profile_turn_binding_enc_$id")
 
         private const val GROUPS_IDS_KEY = "groups_ids"
         private fun groupsIdsKey() = stringPreferencesKey(GROUPS_IDS_KEY)
@@ -331,7 +333,20 @@ class ProfilesStore(context: Context) {
         }
     }
 
+    internal suspend fun encryptedBinding(id: String): String? = dataStore.data.first()[bindingKey(id)]
+
+    internal suspend fun updateBinding(id: String, encrypted: String?) {
+        dataStore.edit { prefs ->
+            check(prefs[nameKey(id)] != null) { "Профиль не найден" }
+            if (encrypted == null) prefs.remove(bindingKey(id)) else prefs[bindingKey(id)] = encrypted
+        }
+    }
+
     suspend fun saveProfile(profile: ConnectionProfile, fromSubscriptionSync: Boolean = false) = withContext(Dispatchers.IO) {
+        val binding = profile.importedBinding?.let {
+            require(ProfileTurnBindings.parse(it).active.peer == profile.peer)
+            secureStore.encrypt(it)
+        }
         if (!fromSubscriptionSync && profile.groupId.isNotBlank() && isSubscriptionGroup(profile.groupId)) {
             val existing = getProfileOnce(profile.id)
             if (existing == null || existing.groupId != profile.groupId) {
@@ -353,6 +368,7 @@ class ProfilesStore(context: Context) {
             prefs[trafficKey(profile.id)] = profile.trafficMb
             prefs[groupIdKey(profile.id)] = profile.groupId
             prefs[useGlobalHashesKey(profile.id)] = profile.useGlobalHashes
+            if (binding != null) prefs[bindingKey(profile.id)] = binding
             if (profile.diagKey.isBlank()) {
                 prefs.remove(diagKeyKey(profile.id))
             } else {
@@ -387,6 +403,7 @@ class ProfilesStore(context: Context) {
             prefs.remove(trafficKey(id))
             prefs.remove(groupIdKey(id))
             prefs.remove(diagKeyKey(id))
+            prefs.remove(bindingKey(id))
         }
     }
 
@@ -505,6 +522,13 @@ class ProfilesStore(context: Context) {
         val manualPorts = settings.manualPortsEnabled.first()
         val serverDtlsPort = if (manualPorts) settings.serverDtlsPort.first() else 56000
         val peerWithPort = PeerAddress.ensurePort(p.peer, serverDtlsPort)
+        val defaultTunnel = encryptedBinding(id)?.let(secureStore::decrypt)?.let {
+            ProfileTurnBindings.parse(it).defaultTunnel
+        } == true
+        if (defaultTunnel) {
+            settings.saveConnectionMode(SettingsStore.CONNECTION_MODE_VPN)
+            settings.saveDirectMode(false)
+        }
         settings.save(peerWithPort, finalHashes, "", p.workersPerHash, "udp", p.listenPort)
         settings.saveConnectionPassword(p.password)
         settings.saveDiagKey(p.diagKey)

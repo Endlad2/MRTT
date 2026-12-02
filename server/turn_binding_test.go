@@ -50,7 +50,7 @@ func TestTurnBindingPassesOnlyAssignedAccountAndRevokes(t *testing.T) {
 	grantID := hex.EncodeToString(digest[:])
 	registry := bindingRegistry{
 		Sockets: map[string]string{"max": socket, "vk": socket},
-		Grants:  map[string]bindingGrant{grantID: {"max", "assigned-account", "vpn.test:56000", now + 300}},
+		Grants:  map[string]bindingGrant{grantID: {Provider: "max", Account: "assigned-account", Peer: "vpn.test:56000", ExpiresAt: now + 300}},
 	}
 	save := func() {
 		t.Helper()

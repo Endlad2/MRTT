@@ -18,10 +18,11 @@ import (
 )
 
 type bindingGrant struct {
-	Provider  string `json:"provider"`
-	Account   string `json:"account"`
-	Peer      string `json:"peer"`
-	ExpiresAt int64  `json:"expires_at"`
+	Provider   string `json:"provider"`
+	Account    string `json:"account"`
+	Peer       string `json:"peer"`
+	ExpiresAt  int64  `json:"expires_at"`
+	PasswordID string `json:"password_id,omitempty"`
 }
 
 type bindingRegistry struct {
@@ -100,7 +101,7 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 		grant, exists := registry.Grants[hex.EncodeToString(digest[:])]
 		now := time.Now().Unix()
 		if !exists || grant.Provider != request.Provider || grant.Peer != request.Peer ||
-			grant.Account == "" || grant.Peer == "" || grant.ExpiresAt <= now {
+			grant.Account == "" || grant.Peer == "" || grant.ExpiresAt <= now || !grant.passwordActive() {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -125,12 +126,29 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 		}
 		current, err := readBindingRegistry(path)
 		if err != nil || current.Grants[hex.EncodeToString(digest[:])] != grant ||
-			current.Sockets[grant.Provider] != socket || time.Now().Unix() >= grant.ExpiresAt {
+			current.Sockets[grant.Provider] != socket || time.Now().Unix() >= grant.ExpiresAt || !grant.passwordActive() {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		writeAdminJSON(w, http.StatusOK, lease)
 	}
+}
+
+func (grant bindingGrant) passwordActive() bool {
+	if grant.PasswordID == "" {
+		return true
+	} // Existing grants are still revoked through the registry.
+	dbMutex.Lock()
+	defer dbMutex.Unlock()
+	if db == nil {
+		return false
+	}
+	for password, entry := range db.Passwords {
+		if wrapKeyID(password) == grant.PasswordID {
+			return entry != nil && !entry.IsDeactivated && !isPasswordExpired(entry)
+		}
+	}
+	return false
 }
 
 func requestBindingLease(ctx context.Context, socket string, grant bindingGrant) (bindingLease, error) {

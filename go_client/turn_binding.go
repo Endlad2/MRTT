@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -42,6 +46,30 @@ func loadTurnBinding(peer string) (*turnBinding, error) {
 	client := &http.Client{
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if pin := os.Getenv("MRTT_BINDING_PIN"); pin != "" {
+		digest, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(pin, "sha256/"))
+		if !strings.HasPrefix(pin, "sha256/") || err != nil || len(digest) != sha256.Size {
+			return nil, errors.New("неверный отпечаток сервера привязки")
+		}
+		// The link pins the server key, including for self-signed deployments.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12, InsecureSkipVerify: true,
+			VerifyConnection: func(state tls.ConnectionState) error {
+				if len(state.PeerCertificates) == 0 {
+					return errors.New("сервер не предъявил сертификат")
+				}
+				cert := state.PeerCertificates[0]
+				now := time.Now()
+				key := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+				if now.Before(cert.NotBefore) || now.After(cert.NotAfter) || subtle.ConstantTimeCompare(digest, key[:]) != 1 {
+					return errors.New("сертификат сервера привязки не совпадает с профилем")
+				}
+				return nil
+			},
+		}
+		client.Transport = transport
 	}
 	return &turnBinding{provider, endpoint, grant, peer, client}, nil
 }

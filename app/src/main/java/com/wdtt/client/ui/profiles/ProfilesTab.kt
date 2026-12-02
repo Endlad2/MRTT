@@ -380,7 +380,7 @@ fun ProfilesTab(
             parsed.profiles.size == 1 -> scannedProfile = parsed.profiles.first()
             else -> scannedMultipleProfiles = parsed
         }
-        if (parsed != null && text.trim().startsWith("mrtt://", ignoreCase = true)) {
+        if (parsed != null && parsed.profiles.all { it.importedBinding == null } && text.trim().startsWith("mrtt://", ignoreCase = true)) {
             Toast.makeText(context, "Профиль MRTT 1.0 импортирован. Для подключения нужно обновить сервер.", Toast.LENGTH_LONG).show()
         }
         onQrHandled()
@@ -789,7 +789,7 @@ fun ProfilesTab(
                         }
                     }
 
-                    if (profile.vkHashes.isBlank()) {
+                    if (profile.importedBinding == null && profile.vkHashes.isBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
@@ -802,7 +802,7 @@ fun ProfilesTab(
                             ) {
                                 Text("⚠️", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "Хеш звонка ВКонтакте не указан. После сохранения добавьте его вручную в настройках профиля.",
+                                    text = "Для подключения войдите в VK или добавьте серверную привязку в «Транспорт». ",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
@@ -822,6 +822,10 @@ fun ProfilesTab(
                     onClick = {
                         scope.launch {
                             profilesStore.saveProfile(profile)
+                            if (profile.importedBinding != null) {
+                                profilesStore.applyProfile(context, profile.id)
+                                onProfileApplied()
+                            }
                             Toast.makeText(context, "Профиль «${profile.name}» сохранен!", Toast.LENGTH_SHORT).show()
                             scannedProfile = null
                         }

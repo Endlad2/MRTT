@@ -34,6 +34,9 @@ func TestVKBindingUsesAuthenticatedCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	var starts atomic.Int32
+	var expired atomic.Bool
+	const firstCall = "0e99a16f-d56b-403e-ad5e-a5387514bc58"
+	const renewedCall = "0e99a16f-d56b-403e-ad5e-a5387514bc59"
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.URL.Path == "/token" {
@@ -54,10 +57,17 @@ func TestVKBindingUsesAuthenticatedCalls(t *testing.T) {
 			}
 			io.WriteString(w, `{"session_key":"vk-call-session"}`)
 		case "vchat.startConversation":
-			starts.Add(1)
-			io.WriteString(w, `{"id":"0e99a16f-d56b-403e-ad5e-a5387514bc58"}`)
+			id := firstCall
+			if starts.Add(1) > 1 {
+				id = renewedCall
+			}
+			json.NewEncoder(w).Encode(map[string]string{"id": id})
 		case "vchat.getConversationParams":
-			if r.Form.Get("conversationId") != "0e99a16f-d56b-403e-ad5e-a5387514bc58" ||
+			if expired.Load() && r.Form.Get("conversationId") == firstCall {
+				io.WriteString(w, `{"error_code":951}`)
+				return
+			}
+			if (r.Form.Get("conversationId") != firstCall && r.Form.Get("conversationId") != renewedCall) ||
 				r.Form.Get("session_key") != "vk-call-session" {
 				t.Error("incorrect VK Calls context")
 			}
@@ -69,7 +79,7 @@ func TestVKBindingUsesAuthenticatedCalls(t *testing.T) {
 	defer fake.Close()
 	p := newAccountBindingProvider(store)
 	p.vkAPI, p.calls = fake.URL+"/token", fake.URL+"/calls"
-	grant := bindingGrant{"vk", "vk-owner", "vpn.example.test:56000", time.Now().Add(time.Hour).Unix()}
+	grant := bindingGrant{Provider: "vk", Account: "vk-owner", Peer: "vpn.example.test:56000", ExpiresAt: time.Now().Add(time.Hour).Unix()}
 	for range 2 {
 		lease, err := p.lease(context.Background(), grant)
 		if err != nil || lease.Username != "vk-relay" || !validBindingLease(lease, grant) {
@@ -78,6 +88,14 @@ func TestVKBindingUsesAuthenticatedCalls(t *testing.T) {
 	}
 	if starts.Load() != 1 {
 		t.Fatalf("VK started %d conversations, want one", starts.Load())
+	}
+	expired.Store(true)
+	if _, err := p.lease(context.Background(), grant); err != nil {
+		t.Fatalf("renewal failed: %v", err)
+	}
+	updated, err := store.load(grant.Account)
+	if err != nil || updated.ConversationID != renewedCall || starts.Load() != 2 {
+		t.Fatal("renewed call not saved under same account")
 	}
 	grant.Provider = "max"
 	if _, err := p.lease(context.Background(), grant); err == nil {

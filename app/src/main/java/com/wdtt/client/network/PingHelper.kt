@@ -20,7 +20,7 @@ object PingHelper {
      * Executes a ping command via the proxy-turn-vk Go binary in -ping-only mode.
      * Returns the latency in milliseconds, or -1 if it fails or times out.
      */
-    suspend fun measurePing(context: android.content.Context, profile: ConnectionProfile): Long = withContext(Dispatchers.IO) {
+    suspend fun measurePing(context: android.content.Context, profile: ConnectionProfile, provider: String? = null): Long = withContext(Dispatchers.IO) {
         android.util.Log.d("PingHelper", "=== Starting ping for profile: ${profile.id} peer=${profile.peer} ===")
         var process: Process? = null
         var credsFile: java.io.File? = null
@@ -37,7 +37,9 @@ object PingHelper {
             val manualPorts = store.manualPortsEnabled.first()
             val defaultPort = if (manualPorts) store.serverDtlsPort.first() else 56000
             val peerWithPort = PeerAddress.ensurePort(profile.peer, defaultPort)
-            val binding = TurnBindings(context).forProfile(profile.id, peerWithPort)
+            val bindings = TurnBindings(context).options(profile.id, peerWithPort)
+            val binding = if (provider == null) bindings?.active else
+                bindings?.grants?.firstOrNull { it.provider == provider } ?: return@withContext -1L
 
             val goDnsArg = store.resolveGoDnsArg()
             val cmd = mutableListOf(

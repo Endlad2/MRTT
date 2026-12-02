@@ -1,0 +1,43 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestBindingUsesPinnedCertificate(t *testing.T) {
+	grant := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/turn-binding" || r.Header.Get("Authorization") != "Bearer "+grant {
+			t.Error("invalid binding request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"username": "u", "password": "p", "urls": []string{"turn:127.0.0.1:3478"}, "expires_at": time.Now().Add(time.Minute).Unix()})
+	}))
+	defer server.Close()
+	for _, correct := range []bool{true, false} {
+		pin := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
+		if !correct {
+			pin[0] ^= 1
+		}
+		t.Setenv("MRTT_BINDING_PROVIDER", "max")
+		t.Setenv("MRTT_BINDING_URL", server.URL+"/api/turn-binding")
+		t.Setenv("MRTT_BINDING_GRANT", grant)
+		t.Setenv("MRTT_BINDING_PIN", "sha256/"+base64.StdEncoding.EncodeToString(pin[:]))
+		binding, err := loadTurnBinding("example.test:56000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = binding.credentials(context.Background())
+		if correct != (err == nil) {
+			t.Fatalf("unexpected result with matching=%v: %v", correct, err)
+		}
+	}
+}
