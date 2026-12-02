@@ -1286,6 +1286,51 @@ private fun shellQuote(value: String): String {
     return "'" + value.replace("'", "'\"'\"'") + "'"
 }
 
+internal class ManagedServerSSH private constructor(private val session: Session, private val server: ManagedServer) : AutoCloseable {
+    companion object {
+        fun connect(context: Context, server: ManagedServer): ManagedServerSSH {
+            val auth = buildSshAuth(server.sshUseKey, server.sshPassword, server.sshPrivateKey, server.sshKeyPassphrase)
+            return ManagedServerSSH(createSSHSession(context, server.ip, server.sshLogin, server.sshPort.toInt(), auth), server)
+        }
+    }
+
+    fun runRoot(command: String, stdin: ByteArray = byteArrayOf(), timeoutMs: Long = 60_000): String {
+        val channel = session.openChannel("exec") as ChannelExec
+        val usePassword = server.sshLogin != "root" && server.sshPassword.isNotEmpty()
+        val script = when {
+            server.sshLogin == "root" -> "exec bash -c ${shellQuote(command)}"
+            usePassword -> "IFS= read -r pw && sudo -S -p '' -v <<< \"\$pw\" && exec sudo -n bash -c ${shellQuote(command)}"
+            else -> "exec sudo -n bash -c ${shellQuote(command)}"
+        }
+        val input = if (usePassword) (server.sshPassword + "\n").toByteArray() + stdin else stdin
+        try {
+            channel.setCommand("bash -c ${shellQuote(script)} 2>/dev/null")
+            channel.setInputStream(input.inputStream())
+            val reader = channel.inputStream
+            channel.connect(15_000)
+            val result = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+            while (!channel.isClosed || reader.available() > 0) {
+                check(android.os.SystemClock.elapsedRealtime() < deadline) { "Время выполнения SSH-команды истекло" }
+                val count = minOf(reader.available(), buffer.size)
+                if (count > 0) {
+                    val read = reader.read(buffer, 0, count)
+                    if (read > 0) result.write(buffer, 0, read)
+                    check(result.size() <= 32_768) { "Слишком длинный ответ VPS" }
+                } else Thread.sleep(50)
+            }
+            check(channel.exitStatus == 0) { "VPS не выполнил операцию (код ${channel.exitStatus})" }
+            return result.toString(Charsets.UTF_8.name()).trim()
+        } finally {
+            channel.disconnect()
+            if (usePassword) input.fill(0)
+        }
+    }
+
+    override fun close() = session.disconnect()
+}
+
 private fun rootCommand(command: String): String {
     val quoted = shellQuote(command)
     return "if command -v sudo >/dev/null 2>&1; then sudo bash -c $quoted; " +

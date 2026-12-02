@@ -58,6 +58,20 @@ func main() {
 	routingTemplate := flag.String("routing-template", "", "файл доменов для app_routing.template_domains")
 	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
+	// The Android owner tools provision these private files on app-managed VPSes.
+	if !*noWeb && *adminListen != "" && *configDir == "/etc/wdtt" && *instance == "" {
+		if candidate := filepath.Join(*configDir, "turn-bindings.json"); *bindings == "" {
+			if _, err := os.Stat(candidate); err == nil {
+				*bindings = candidate
+			}
+		}
+		if candidate := filepath.Join(*configDir, "max-accounts"); *bindings != "" && *maxAccounts == "" && *maxKeyFile == "" {
+			if _, err := os.Stat(candidate); err == nil {
+				*maxAccounts = candidate
+				*maxKeyFile = filepath.Join(*configDir, "max.key")
+			}
+		}
+	}
 	var accountProvider *accountBindingProvider
 	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" {
 		store, err := openMAXAccountStore(*maxAccounts, *maxKeyFile)

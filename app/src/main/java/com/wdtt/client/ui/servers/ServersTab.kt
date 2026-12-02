@@ -195,6 +195,8 @@ private fun ServerOverviewHost(
     var showActions by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
+    var showMaxOwner by remember { mutableStateOf(false) }
+    var showCascade by remember { mutableStateOf(false) }
 
     LaunchedEffect(servers, serverId) {
         if (servers.isNotEmpty() && server == null) onBack()
@@ -213,8 +215,12 @@ private fun ServerOverviewHost(
             showActions = showActions,
             onShowActions = { showActions = it },
             onRename = { showRename = true },
+            onBindMax = { showMaxOwner = true },
+            onCascade = { showCascade = true },
             onDelete = { showDeleteConfirm = true },
         )
+        if (showMaxOwner) MaxOwnerDialog(server) { showMaxOwner = false }
+        if (showCascade) ServerCascadeDialog(server, servers) { showCascade = false }
         if (showRename) {
             SaveServerNameDialog(
                 initialName = server.name.ifBlank { server.ip },
@@ -255,6 +261,8 @@ private fun ServerOverviewScreen(
     showActions: Boolean,
     onShowActions: (Boolean) -> Unit,
     onRename: () -> Unit,
+    onBindMax: () -> Unit,
+    onCascade: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Column(
@@ -309,6 +317,14 @@ private fun ServerOverviewScreen(
                     tonalElevation = 2.dp,
                     shadowElevation = 6.dp,
                 ) {
+                    DropdownMenuItem(text = { Text("Привязать MAX") }, onClick = {
+                        onShowActions(false)
+                        onBindMax()
+                    })
+                    DropdownMenuItem(text = { Text("Каскад") }, onClick = {
+                        onShowActions(false)
+                        onCascade()
+                    })
                     DropdownMenuItem(
                         modifier = Modifier.heightIn(min = 54.dp),
                         contentPadding = PaddingValues(horizontal = 18.dp),

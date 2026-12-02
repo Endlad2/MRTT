@@ -81,7 +81,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (legacyUpgrade) applicationIdSuffix = ".migration-test"
+            if (legacyUpgrade) applicationIdSuffix = ".migrationtest"
         }
         getByName("release") {
             isMinifyEnabled = true
@@ -167,9 +167,23 @@ val linuxServerTasks = listOf("amd64", "arm64", "arm").map { arch ->
     }
 }
 
+val cascadeClientTasks = listOf("amd64", "arm64", "arm").map { arch ->
+    val asset = if (arch == "arm") "cascade-linux-armv7" else "cascade-linux-$arch"
+    tasks.register<Exec>("buildCascadeAsset_$arch") {
+        workingDir = rootDir.resolve("go_client")
+        environment("GOOS", "linux")
+        environment("GOARCH", arch)
+        environment("CGO_ENABLED", "0")
+        if (arch == "arm") environment("GOARM", "7")
+        commandLine("go", "build", "-mod=readonly", "-trimpath", "-ldflags=-s -w -checklinkname=0", "-o",
+            rootDir.resolve("app/src/main/assets/$asset").absolutePath, ".")
+    }
+}
+
 tasks.named("preBuild").configure {
     dependsOn("buildNativeLibs")
     dependsOn(linuxServerTasks)
+    dependsOn(cascadeClientTasks)
 }
 
 dependencies {
