@@ -31,6 +31,12 @@ type maxAccount struct {
 }
 
 func (a maxAccount) valid() bool {
+	if a.Transport == "vk" {
+		return len(a.Token) > 0 && len(a.Token) <= 8192 &&
+			len(a.DeviceID) > 0 && len(a.DeviceID) <= 128 &&
+			(a.ConversationID == "" || maxConversationID.MatchString(a.ConversationID)) &&
+			a.GroupID == "" && len(a.UserAgent) == 0
+	}
 	return (a.Transport == "web" || a.Transport == "app") &&
 		len(a.Token) > 0 && len(a.Token) <= 8192 &&
 		len(a.DeviceID) > 0 && len(a.DeviceID) <= 128 &&
@@ -156,25 +162,27 @@ func (s *maxAccountStore) importAccount(id string, from io.Reader) error {
 	return s.save(id, account)
 }
 
-type maxBindingProvider struct {
+type accountBindingProvider struct {
 	store *maxAccountStore
 	auth  maxAuthTransport
 	calls string
 	http  *http.Client
+	vkAPI string
 }
 
-func newMAXBindingProvider(store *maxAccountStore) *maxBindingProvider {
+func newAccountBindingProvider(store *maxAccountStore) *accountBindingProvider {
 	client := &http.Client{
 		Timeout:       8 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &maxBindingProvider{
+	return &accountBindingProvider{
 		store: store, auth: maxAuthTransport{maxWebSocket, client, dialMAXApp},
 		calls: "https://calls.okcdn.ru/fb.do", http: client,
+		vkAPI: "https://api.vk.ru/method/messages.getCallToken?v=5.285&client_id=6287487",
 	}
 }
 
-func (p *maxBindingProvider) lease(ctx context.Context, grant bindingGrant) (bindingLease, error) {
+func (p *accountBindingProvider) lease(ctx context.Context, grant bindingGrant) (bindingLease, error) {
 	var lease bindingLease
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
@@ -198,6 +206,12 @@ func (p *maxBindingProvider) lease(ctx context.Context, grant bindingGrant) (bin
 	account, err := p.store.load(grant.Account)
 	if err != nil {
 		return lease, err
+	}
+	if (grant.Provider == "vk") != (account.Transport == "vk") {
+		return lease, errors.New("TURN binding: account belongs to another provider")
+	}
+	if grant.Provider == "vk" {
+		return p.vkLease(ctx, grant, account)
 	}
 	token, err := p.auth.callToken(ctx, account, func(rotated string) error {
 		account.Token = rotated

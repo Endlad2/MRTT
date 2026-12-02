@@ -363,6 +363,14 @@ fun ProfilesTab(
     var pendingDeletes by remember { mutableStateOf(setOf<String>()) }
     var scannedProfile by remember { mutableStateOf<ConnectionProfile?>(null) }
     var scannedMultipleProfiles by remember { mutableStateOf<ParsedSubscription?>(null) }
+    val scanQr = rememberQrScanner { contents ->
+        val parsed = parseMultipleConfigs(contents)
+        when {
+            parsed == null -> Toast.makeText(context, "Неверный формат QR-кода", Toast.LENGTH_LONG).show()
+            parsed.profiles.size == 1 -> scannedProfile = parsed.profiles.first()
+            else -> scannedMultipleProfiles = parsed
+        }
+    }
     LaunchedEffect(importQrText) {
         val text = importQrText ?: return@LaunchedEffect
         val parsed = parseMultipleConfigs(text)
@@ -1959,43 +1967,7 @@ fun ProfilesTab(
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         showCreateSheet = false
-                        try {
-                            val activity = run {
-                                val currentAct = com.wdtt.client.MainActivity.currentActivity
-                                if (currentAct != null) return@run currentAct
-                                var c = context
-                                while (c is android.content.ContextWrapper) {
-                                    if (c is android.app.Activity) return@run c
-                                    c = c.baseContext
-                                }
-                                context
-                            }
-                            val scanner = com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(activity)
-                            scanner.startScan()
-                                .addOnSuccessListener { barcode ->
-                                    val rawText = barcode.rawValue ?: ""
-                                    val parsed = parseMultipleConfigs(rawText)
-                                    if (parsed != null) {
-                                        if (parsed.profiles.size == 1) {
-                                            scannedProfile = parsed.profiles.first()
-                                        } else {
-                                            scannedMultipleProfiles = parsed
-                                        }
-                                    } else {
-                                        Toast.makeText(context, "Неверный формат QR-кода", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                                .addOnFailureListener { e ->
-                                    Toast.makeText(context, "Ошибка сканирования: ${e.message}", Toast.LENGTH_SHORT).show()
-                                }
-                        } catch (e: Exception) {
-                            val msg = e.message ?: "неизвестная ошибка"
-                            if (msg.contains("null", ignoreCase = true) || msg.contains("NullPointerException", ignoreCase = true)) {
-                                Toast.makeText(context, "Не удалось запустить сканер: отсутствует или отключен Google Play Services", Toast.LENGTH_LONG).show()
-                            } else {
-                                Toast.makeText(context, "Не удалось запустить сканер: $msg", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        scanQr()
                     }.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)

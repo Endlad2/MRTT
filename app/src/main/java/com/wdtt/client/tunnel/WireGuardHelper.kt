@@ -57,7 +57,7 @@ class WireGuardHelper(context: Context) {
             require(routingLines.size <= 1) { "Повтор App routing" }
             val routing = routingLines.firstOrNull()?.let {
                 val encoded = it.removePrefix(routingPrefix)
-                require(encoded.length in 1..490) { "Недопустимый размер App routing" }
+                require(encoded.length in 1..32_768) { "Недопустимый размер App routing" }
                 org.json.JSONObject(java.util.Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8))
             }
             val parsedConfig = Config.parse(

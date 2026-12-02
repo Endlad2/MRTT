@@ -48,13 +48,17 @@ func main() {
 	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
 	noWeb := flag.Bool("no-web", false, "выключить HTTP API и HTTPS admin API")
 	bindings := flag.String("turn-bindings", "", "закрытый JSON-реестр привязок TURN для HTTPS API")
-	maxAccounts := flag.String("max-accounts-dir", "", "закрытая директория зашифрованных MAX аккаунтов")
-	maxKeyFile := flag.String("max-key-file", "", "файл ключа шифрования MAX (32 байта в base64)")
-	maxImport := flag.String("max-import", "", "импортировать MAX аккаунт с указанным ID из stdin и выйти")
+	maxAccounts := flag.String("provider-accounts-dir", "", "закрытая директория зашифрованных аккаунтов VK/MAX")
+	maxKeyFile := flag.String("provider-key-file", "", "файл ключа шифрования аккаунтов (32 байта в base64)")
+	maxImport := flag.String("provider-import", "", "импортировать аккаунт с указанным ID из stdin и выйти")
+	flag.StringVar(maxAccounts, "max-accounts-dir", "", "совместимость: --provider-accounts-dir")
+	flag.StringVar(maxKeyFile, "max-key-file", "", "совместимость: --provider-key-file")
+	flag.StringVar(maxImport, "max-import", "", "совместимость: --provider-import")
 	desired := flag.String("desired", "", "путь к JSON со списком паролей панели")
+	routingTemplate := flag.String("routing-template", "", "файл доменов для app_routing.template_domains")
 	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
-	var maxProvider *maxBindingProvider
+	var accountProvider *accountBindingProvider
 	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" {
 		store, err := openMAXAccountStore(*maxAccounts, *maxKeyFile)
 		if err != nil {
@@ -67,9 +71,9 @@ func main() {
 			return
 		}
 		if *bindings == "" {
-			log.Fatal("[MAX] --max-accounts-dir требует --turn-bindings")
+			log.Fatal("[TURN] --provider-accounts-dir требует --turn-bindings")
 		}
-		maxProvider = newMAXBindingProvider(store)
+		accountProvider = newAccountBindingProvider(store)
 	}
 	if *bindings != "" {
 		if *noWeb || *adminListen == "" {
@@ -147,6 +151,9 @@ func main() {
 	if *desired != "" && (!*noWeb || *listenRaw != "" || botTokenValue != "") {
 		log.Fatal("[CONFIG] --desired требует --no-web; несовместим с --listen-raw и Telegram-ботом")
 	}
+	if *routingTemplate != "" && *desired == "" {
+		log.Fatal("[CONFIG] --routing-template требует --desired")
+	}
 	if *desired != "" {
 		input, err := os.Stat(*desired)
 		if err != nil || !input.Mode().IsRegular() {
@@ -171,7 +178,7 @@ func main() {
 	defer signal.Stop(sig)
 
 	initDB(*configDir, mainPasswordValue, *adminID, botTokenValue)
-	desiredState := desiredFile{path: *desired}
+	desiredState := desiredFile{path: *desired, templatePath: *routingTemplate}
 
 	// Ключ диагностики (netdiag.go): без него сервер отвечает только на
 	// пробы ключом пароля. Не фатально — туннель работает и так.
@@ -297,7 +304,7 @@ func main() {
 				mux := http.NewServeMux()
 				registerAdminAPIRoutes(mux)
 				if *bindings != "" {
-					mux.HandleFunc("/api/turn-binding", turnBindingHandler(*bindings, maxProvider))
+					mux.HandleFunc("/api/turn-binding", turnBindingHandler(*bindings, accountProvider))
 				}
 				server := &http.Server{
 					Addr:              *adminListen,

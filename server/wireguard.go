@@ -161,6 +161,22 @@ func configureInterface(ifaceName string) error {
 	return nil
 }
 
+func writeClientConfig(conn net.Conn, config string) {
+	const chunkSize = 800
+	if len(config) <= chunkSize {
+		conn.Write([]byte(config))
+		return
+	}
+	count := (len(config) + chunkSize - 1) / chunkSize
+	for index := 0; index < count; index++ {
+		start := index * chunkSize
+		part := config[start:min(start+chunkSize, len(config))]
+		if _, err := fmt.Fprintf(conn, "WGCONF2|%d|%d|%s", index, count, part); err != nil {
+			return
+		}
+	}
+}
+
 func buildClientConfig(serverPublic, clientPrivate, clientIP, clientPort string) string {
 	return fmt.Sprintf(`[Interface]
 PrivateKey = %s

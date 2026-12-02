@@ -114,7 +114,7 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 	}))
 	defer fakeMAX.Close()
 
-	provider := newMAXBindingProvider(store)
+	provider := newAccountBindingProvider(store)
 	provider.auth.webURL = "ws" + strings.TrimPrefix(fakeMAX.URL, "http") + "/websocket"
 	provider.calls = fakeMAX.URL
 	secret := bytes.Repeat([]byte{7}, 32)

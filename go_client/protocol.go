@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 
 // RequestConfig запрашивает WireGuard конфиг через DTLS-соединение.
 func RequestConfig(conn net.Conn, localPort, deviceID, password string) (string, error) {
-	payload := fmt.Sprintf("GETCONF:%s|%s|%s|app-routing1", localPort, deviceID, password)
+	payload := fmt.Sprintf("GETCONF:%s|%s|%s|app-routing2", localPort, deviceID, password)
 	if _, err := conn.Write([]byte(payload)); err != nil {
 		return "", fmt.Errorf("отправка GETCONF: %w", err)
 	}
@@ -20,12 +21,18 @@ func RequestConfig(conn net.Conn, localPort, deviceID, password string) (string,
 		return "", fmt.Errorf("установка дедлайна: %w", err)
 	}
 	n, err := conn.Read(b)
-	_ = conn.SetReadDeadline(time.Time{})
+	defer conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return "", fmt.Errorf("чтение ответа конфига: %w", err)
 	}
 
 	resp := string(b[:n])
+	if strings.HasPrefix(resp, "WGCONF2|") {
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return "", err
+		}
+		return readClientConfig(conn, b, resp)
+	}
 	if resp == "NOCONF" {
 		return "", nil
 	}
@@ -45,6 +52,38 @@ func RequestConfig(conn net.Conn, localPort, deviceID, password string) (string,
 	}
 
 	return resp, nil
+}
+
+func readClientConfig(conn net.Conn, buffer []byte, frame string) (string, error) {
+	const maxChunks = 41 // 32 KiB in chunks of 800 bytes
+	var parts []string
+	for attempts := 0; attempts < 2*maxChunks; attempts++ {
+		fields := strings.SplitN(frame, "|", 4)
+		if len(fields) != 4 || fields[0] != "WGCONF2" || len(fields[3]) == 0 || len(fields[3]) > 800 {
+			return "", fmt.Errorf("некорректный фрагмент WireGuard-конфига")
+		}
+		index, indexErr := strconv.Atoi(fields[1])
+		count, countErr := strconv.Atoi(fields[2])
+		if indexErr != nil || countErr != nil || count < 2 || count > maxChunks || index < 0 || index >= count {
+			return "", fmt.Errorf("неверный номер фрагмента WireGuard-конфига")
+		}
+		if parts == nil {
+			parts = make([]string, count)
+		}
+		if len(parts) != count || parts[index] != "" && parts[index] != fields[3] {
+			return "", fmt.Errorf("конфликт фрагментов WireGuard-конфига")
+		}
+		parts[index] = fields[3]
+		if !slices.Contains(parts, "") {
+			return strings.Join(parts, ""), nil
+		}
+		n, err := conn.Read(buffer)
+		if err != nil {
+			return "", fmt.Errorf("чтение фрагмента WireGuard-конфига: %w", err)
+		}
+		frame = string(buffer[:n])
+	}
+	return "", fmt.Errorf("слишком много фрагментов WireGuard-конфига")
 }
 
 // SendAuth отправляет команду авторизации, чтобы сервер мог связать соединение с устройством

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,7 +57,7 @@ func TestDesiredAppRoutingInheritsAndOverrides(t *testing.T) {
 			{"password":"override","app_routing":{"apps_mode":"except","packages":["com.example.two"]}},
 			{"password":"cleared","app_routing":{}}
 		]
-	}`))
+	}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +66,30 @@ func TestDesiredAppRoutingInheritsAndOverrides(t *testing.T) {
 		passwords["override"].AppRouting.Mode != "except" ||
 		passwords["cleared"].AppRouting != nil {
 		t.Fatal("unexpected App routing precedence")
+	}
+}
+
+func TestDesiredAcceptsRoutingThatNeedsMoreThanOneDatagram(t *testing.T) {
+	domains := make([]string, 100)
+	for i := range domains {
+		domains[i] = fmt.Sprintf("host-%03d.example.org", i)
+	}
+	data, err := json.Marshal(appRouting{Domains: domains})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := appRoutingOptions(data, nil, nil)
+	if err != nil || len(rule.wireComment()) <= 800 {
+		t.Fatalf("multi-packet routing rejected: %v", err)
+	}
+}
+
+func TestDesiredTemplateMergesWithoutDuplicates(t *testing.T) {
+	data := json.RawMessage(`{"template_domains":true,"domains":["first.example.org","second.example.org"]}`)
+	rule, err := appRoutingOptions(data, nil, []string{"second.example.org", "third.example.org"})
+	if err != nil || rule == nil || rule.TemplateDomains || len(rule.Domains) != 3 ||
+		rule.Domains[2] != "third.example.org" {
+		t.Fatalf("unexpected template result: %+v, %v", rule, err)
 	}
 }
 

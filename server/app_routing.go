@@ -23,7 +23,7 @@ type appRouting struct {
 var androidPackagePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
 var routingDomainPattern = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting, error) {
+func appRoutingOptions(raw json.RawMessage, inherited *appRouting, template []string) (*appRouting, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return inherited, nil
@@ -32,9 +32,21 @@ func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting,
 	if err := json.Unmarshal(raw, &rule); err != nil {
 		return nil, errors.New("неверный объект app_routing")
 	}
-	if rule.TemplateDomains {
-		return nil, errors.New("app_routing: встроенный список доменов пока не поддерживается")
+	if rule.TemplateDomains && rule.DomainsMode != "tunnel" {
+		if len(template) == 0 {
+			return nil, errors.New("app_routing: template_domains требует непустой --routing-template")
+		}
+		seen := make(map[string]bool)
+		var domains []string
+		for _, host := range append(rule.Domains, template...) {
+			if !seen[host] {
+				domains = append(domains, host)
+				seen[host] = true
+			}
+		}
+		rule.Domains = domains
 	}
+	rule.TemplateDomains = false // The expanded rule is sent to the client.
 	switch rule.Mode {
 	case "", "all":
 		rule.Mode, rule.Packages = "", nil
@@ -69,9 +81,8 @@ func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting,
 	if rule.Mode == "" && len(rule.Domains) == 0 && len(rule.IPs) == 0 {
 		return nil, nil
 	}
-	// GETCONF has to fit in one application datagram even at the configured DTLS MTU.
-	if len(rule.wireComment()) > 490 {
-		return nil, errors.New("app_routing: список приложений слишком велик для одного пакета")
+	if len(rule.wireComment()) > 32*1024-1024 {
+		return nil, errors.New("app_routing: превышен размер правила")
 	}
 	return &rule, nil
 }

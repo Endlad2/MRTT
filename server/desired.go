@@ -14,11 +14,12 @@ import (
 )
 
 type desiredFile struct {
-	path string
-	last *[sha256.Size]byte
+	path         string
+	templatePath string
+	last         *[sha256.Size]byte
 }
 
-func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, *appRouting, error) {
+func parseDesiredPasswords(data []byte, template []string) (map[string]*PasswordEntry, *appRouting, error) {
 	type row struct {
 		Password      string          `json:"password"`
 		Name          string          `json:"name"`
@@ -34,13 +35,13 @@ func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, *appRouting,
 	if err := json.Unmarshal(data, &body); err != nil || body.Passwords == nil {
 		return nil, nil, errors.New("ожидается JSON с массивом passwords")
 	}
-	globalRule, err := appRoutingOptions(body.Routing, nil)
+	globalRule, err := appRoutingOptions(body.Routing, nil, template)
 	if err != nil {
 		return nil, nil, err
 	}
 	passwords := make(map[string]*PasswordEntry, len(body.Passwords))
 	for i, row := range body.Passwords {
-		rule, err := appRoutingOptions(row.Routing, globalRule)
+		rule, err := appRoutingOptions(row.Routing, globalRule, template)
 		if err != nil {
 			return nil, nil, fmt.Errorf("запись %d: %w", i+1, err)
 		}
@@ -77,11 +78,38 @@ func (d *desiredFile) reload(wgDev *device.Device) error {
 	if len(data) > maxDesiredSize {
 		return errors.New("файл --desired больше 4 МиБ")
 	}
-	sum := sha256.Sum256(data)
+	var template []string
+	hasher := sha256.New()
+	hasher.Write(data)
+	if d.templatePath != "" {
+		file, err := os.Open(d.templatePath)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+			return errors.New("нужен обычный файл --routing-template")
+		}
+		const limit = 64 << 10
+		body, err := io.ReadAll(io.LimitReader(file, limit+1))
+		if err != nil || len(body) > limit {
+			return errors.New("не удалось прочитать --routing-template (не более 64 КиБ)")
+		}
+		hasher.Write([]byte{0}) // A valid desired JSON file cannot contain a raw NUL.
+		hasher.Write(body)
+		for _, line := range strings.Split(string(body), "\n") {
+			host, _, _ := strings.Cut(line, "#")
+			host = strings.ToLower(strings.TrimSpace(host))
+			if host != "" {
+				template = append(template, host)
+			}
+		}
+	}
+	sum := [sha256.Size]byte(hasher.Sum(nil))
 	if d.last != nil && sum == *d.last {
 		return nil
 	}
-	passwords, globalRule, err := parseDesiredPasswords(data)
+	passwords, globalRule, err := parseDesiredPasswords(data, template)
 	if err != nil {
 		return err
 	}

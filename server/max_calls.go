@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func (p *maxBindingProvider) callLease(ctx context.Context, grant bindingGrant, account maxAccount, token string) (bindingLease, error) {
+func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGrant, account maxAccount, token string) (bindingLease, error) {
 	var lease bindingLease
 	sessionData, _ := json.Marshal(map[string]any{
 		"auth_token": token, "client_type": "SDK_JS", "client_version": "1.1",
@@ -30,7 +30,7 @@ func (p *maxBindingProvider) callLease(ctx context.Context, grant bindingGrant, 
 		return lease, errors.New("MAX: no authenticated Calls session")
 	}
 	if account.ConversationID == "" {
-		id := newMAXConversationID()
+		id := newCallID()
 		payload, _ := json.Marshal(map[string]any{"chat_id": account.GroupID, "is_video": false})
 		started, err := p.postCalls(ctx, "vchat.startConversation", url.Values{
 			"session_key": {sessionKey}, "conversationId": {id},
@@ -57,24 +57,32 @@ func (p *maxBindingProvider) callLease(ctx context.Context, grant bindingGrant, 
 	if err != nil {
 		return lease, err
 	}
-	lease = maxTURNParameters(response)
+	lease = parseCallsTURNParameters(response)
 	lease.ExpiresAt = min(time.Now().Add(2*time.Minute).Unix(), grant.ExpiresAt)
 	return lease, nil
 }
 
-func (p *maxBindingProvider) postCalls(ctx context.Context, method string, values url.Values) (map[string]json.RawMessage, error) {
+func (p *accountBindingProvider) postCalls(ctx context.Context, method string, values url.Values) (map[string]json.RawMessage, error) {
+	return p.postProviderCalls(ctx, p.calls, maxWebOrigin, "CNHIJPLGDIHBABABA", method, values)
+}
+
+func (p *accountBindingProvider) postProviderCalls(ctx context.Context, endpoint, origin, application, method string, values url.Values) (map[string]json.RawMessage, error) {
 	values.Set("method", method)
 	values.Set("format", "JSON")
-	values.Set("application_key", "CNHIJPLGDIHBABABA")
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.calls, strings.NewReader(values.Encode()))
+	values.Set("application_key", application)
+	return p.postProviderForm(ctx, endpoint, origin, method, values)
+}
+
+func (p *accountBindingProvider) postProviderForm(ctx context.Context, endpoint, origin, method string, values url.Values) (map[string]json.RawMessage, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(values.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.Header.Set("Origin", maxWebOrigin)
+	request.Header.Set("Origin", origin)
 	response, err := p.http.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("MAX Calls %s: request failed", method)
+		return nil, fmt.Errorf("Calls %s: request failed", method)
 	}
 	defer response.Body.Close()
 	const maxCallsResponse = 1 << 20
@@ -82,19 +90,19 @@ func (p *maxBindingProvider) postCalls(ctx context.Context, method string, value
 	var out map[string]json.RawMessage
 	if err != nil || len(raw) > maxCallsResponse || response.StatusCode != http.StatusOK ||
 		json.Unmarshal(raw, &out) != nil || len(out) == 0 {
-		return nil, fmt.Errorf("MAX Calls %s: invalid response", method)
+		return nil, fmt.Errorf("Calls %s: invalid response", method)
 	}
 	for _, field := range []string{"error", "error_code", "error_msg"} {
 		switch string(out[field]) {
-		case "", "null", "0", `""`:
+		case "", "null", "false", "0", `"0"`, `""`:
 		default:
-			return nil, fmt.Errorf("MAX Calls %s: provider refused operation", method)
+			return nil, fmt.Errorf("Calls %s: provider refused operation", method)
 		}
 	}
 	return out, nil
 }
 
-func maxTURNParameters(response map[string]json.RawMessage) bindingLease {
+func parseCallsTURNParameters(response map[string]json.RawMessage) bindingLease {
 	type server struct {
 		User       string          `json:"username"`
 		Password   string          `json:"password"`
@@ -144,7 +152,7 @@ func maxTURNLease(user, password, credential, address string, raw json.RawMessag
 	return lease
 }
 
-func newMAXConversationID() string {
+func newCallID() string {
 	var id [16]byte
 	rand.Read(id[:])
 	id[6] = id[6]&0x0f | 0x40

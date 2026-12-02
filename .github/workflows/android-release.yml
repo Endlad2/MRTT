@@ -60,6 +60,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          umask 077
           test -n "$KEYSTORE_BASE64"
           test -n "$KEYSTORE_PASSWORD"
           test -n "$KEY_ALIAS"
@@ -73,7 +74,7 @@ jobs:
             "KEY_PASSWORD=$KEY_PASSWORD" > local.properties
 
       - name: Build release APKs
-        run: ./gradlew :app:assembleRelease -PmrttLegacyUpgrade=true -PtargetAbis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+        run: ./gradlew :app:testReleaseUnitTest :app:assembleRelease -PmrttLegacyUpgrade=true -PtargetAbis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
 
       - name: Verify and name APKs
         shell: bash
@@ -86,6 +87,8 @@ jobs:
             test -f "$apk" || continue
             certs=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")
             grep -Fxq 'Signer #1 certificate SHA-256 digest: 1f447a2003bb809c20d7530c05766f5da68575799dd60d1f0fca25cea6ead26b' <<< "$certs"
+            badging=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk")
+            grep -q "^package: name='app.mrtt' versionCode='245' " <<< "$badging"
             base="$(basename "$apk")"
             arch="${base#app-}"
             arch="${arch%-release.apk}"

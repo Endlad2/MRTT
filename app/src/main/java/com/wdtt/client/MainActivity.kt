@@ -1,5 +1,7 @@
 package com.wdtt.client
 
+import com.wdtt.client.ui.rememberQrScanner
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -349,6 +351,10 @@ fun MainScreen(
 
     var requestCreateProfile by remember { mutableStateOf(false) }
     var pendingQrText by remember { mutableStateOf<String?>(null) }
+    val scanQr = rememberQrScanner { contents ->
+        pendingQrText = contents
+        selectedTab = 2
+    }
 
     LaunchedEffect(Unit) {
         val supportShownFor = settingsStore.supportNoticeShownVersionCode.first()
@@ -485,20 +491,7 @@ fun MainScreen(
                     }) {
                         Icon(Icons.Filled.ImportExport, contentDescription = "Импорт конфигурации")
                     }
-                    IconButton(onClick = {
-                        val activity = MainActivity.currentActivity
-                        if (activity != null) {
-                            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(activity)
-                                .startScan()
-                                .addOnSuccessListener { barcode ->
-                                    pendingQrText = barcode.rawValue
-                                    selectedTab = 2
-                                }
-                                .addOnFailureListener {
-                                    Toast.makeText(context, "Не удалось открыть сканер QR", Toast.LENGTH_SHORT).show()
-                                }
-                        }
-                    }) {
+                    IconButton(onClick = scanQr) {
                         Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код")
                     }
                     IconButton(onClick = { TunnelManager.requestOpenAppSettings() }) {

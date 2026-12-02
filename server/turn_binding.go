@@ -61,7 +61,7 @@ func readBindingRegistry(path string) (bindingRegistry, error) {
 	return registry, nil
 }
 
-func turnBindingHandler(path string, maxProvider *maxBindingProvider) http.HandlerFunc {
+func turnBindingHandler(path string, accountProvider *accountBindingProvider) http.HandlerFunc {
 	requestSlots := make(chan struct{}, 16)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -109,8 +109,8 @@ func turnBindingHandler(path string, maxProvider *maxBindingProvider) http.Handl
 		switch {
 		case socket != "":
 			lease, err = requestBindingLease(r.Context(), socket, grant)
-		case grant.Provider == "max" && maxProvider != nil:
-			lease, err = maxProvider.lease(r.Context(), grant)
+		case (grant.Provider == "max" || grant.Provider == "vk") && accountProvider != nil:
+			lease, err = accountProvider.lease(r.Context(), grant)
 		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return

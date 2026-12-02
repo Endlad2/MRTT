@@ -219,20 +219,31 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			if dev != nil {
 				upsertPeerInWG(wgDev, dev)
 				config := buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
-				if len(parts) == 4 && parts[3] == "app-routing1" {
+				chunked := len(parts) == 4 && parts[3] == "app-routing2"
+				if chunked || len(parts) == 4 && parts[3] == "app-routing1" {
 					routing := db.OwnerAppRouting
 					if !isMainPass {
 						routing = entry.AppRouting
 					}
-					config += routing.wireComment()
+					comment := routing.wireComment()
+					if parts[3] == "app-routing1" && len(comment) > 490 {
+						clientConn.Write([]byte("DENIED:client_upgrade_required"))
+						dbMutex.Unlock()
+						return
+					}
+					config += comment
 				}
-				clientConn.Write([]byte(config))
+				dbMutex.Unlock()
+				if chunked {
+					writeClientConfig(clientConn, config)
+				} else {
+					clientConn.Write([]byte(config))
+				}
 			} else {
 				clientConn.Write([]byte("NOCONF"))
 				dbMutex.Unlock()
 				return
 			}
-			dbMutex.Unlock()
 		} else {
 			if isGenPass && isPasswordExpired(entry) {
 				clientConn.Write([]byte("DENIED:expired"))
