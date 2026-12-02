@@ -78,7 +78,6 @@ private sealed class ServersTabScreen {
     object ServerList : ServersTabScreen()
     data class ServerOverview(val serverId: String) : ServersTabScreen()
     data class AccessList(val serverId: String) : ServersTabScreen()
-    data class ServerDeploy(val serverId: String?) : ServersTabScreen()
 }
 
 @Composable
@@ -89,15 +88,13 @@ fun ServersTab() {
     var screen by rememberSaveable(stateSaver = ServersTabScreenSaver) {
         mutableStateOf<ServersTabScreen>(ServersTabScreen.ServerList)
     }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
 
     // На экранах конкретного сервера системный жест «Назад» должен вернуться
     // к списку серверов, а не закрыть Activity.
     BackHandler(enabled = screen !is ServersTabScreen.ServerList) {
         screen = when (val current = screen) {
             is ServersTabScreen.AccessList -> ServersTabScreen.ServerOverview(current.serverId)
-            is ServersTabScreen.ServerDeploy -> current.serverId
-                ?.let { ServersTabScreen.ServerOverview(it) }
-                ?: ServersTabScreen.ServerList
             is ServersTabScreen.ServerOverview -> ServersTabScreen.ServerList
             is ServersTabScreen.ServerList -> ServersTabScreen.ServerList
         }
@@ -108,20 +105,19 @@ fun ServersTab() {
         ServersTabScreen.ServerList -> "list"
         is ServersTabScreen.ServerOverview -> "overview:${current.serverId}"
         is ServersTabScreen.AccessList -> "access:${current.serverId}"
-        is ServersTabScreen.ServerDeploy -> "deploy:${current.serverId.orEmpty()}"
     }
     screenStateHolder.SaveableStateProvider(screenKey) {
         when (val s = screen) {
             is ServersTabScreen.ServerList -> ServerListScreen(
                 serversStore = serversStore,
                 onOpenServer = { id -> screen = ServersTabScreen.ServerOverview(id) },
-                onAddServer = { screen = ServersTabScreen.ServerDeploy(null) },
+                onAddServer = { editing = "" },
             )
             is ServersTabScreen.ServerOverview -> ServerOverviewHost(
                 serversStore = serversStore,
                 serverId = s.serverId,
                 onOpenAccess = { screen = ServersTabScreen.AccessList(s.serverId) },
-                onOpenDeploy = { screen = ServersTabScreen.ServerDeploy(s.serverId) },
+                onOpenDeploy = { editing = s.serverId },
                 onBack = { screen = ServersTabScreen.ServerList },
             )
             is ServersTabScreen.AccessList -> AccessListHost(
@@ -129,11 +125,13 @@ fun ServersTab() {
                 serverId = s.serverId,
                 onBack = { screen = ServersTabScreen.ServerOverview(s.serverId) },
             )
-            is ServersTabScreen.ServerDeploy -> DeployScreen(
-                initialServerId = s.serverId,
-                onBack = { screen = s.serverId?.let { ServersTabScreen.ServerOverview(it) } ?: ServersTabScreen.ServerList },
-            )
         }
+    }
+    editing?.let { id ->
+        ServerForm(id.ifEmpty { null }, onSave = { savedId ->
+            editing = null
+            screen = ServersTabScreen.ServerOverview(savedId)
+        }, onClose = { editing = null })
     }
 }
 
@@ -148,14 +146,14 @@ private val ServersTabScreenSaver = androidx.compose.runtime.saveable.Saver<Serv
             is ServersTabScreen.ServerList -> listOf("list")
             is ServersTabScreen.ServerOverview -> listOf("overview", state.serverId)
             is ServersTabScreen.AccessList -> listOf("access", state.serverId)
-            is ServersTabScreen.ServerDeploy -> listOf("deploy", state.serverId ?: "")
         }
     },
     restore = { saved ->
         when (saved.getOrNull(0)) {
             "overview" -> ServersTabScreen.ServerOverview(saved.getOrElse(1) { "" })
             "access" -> ServersTabScreen.AccessList(saved.getOrElse(1) { "" })
-            "deploy" -> ServersTabScreen.ServerDeploy(saved.getOrNull(1)?.ifEmpty { null })
+            "deploy" -> saved.getOrNull(1)?.takeIf(String::isNotBlank)?.let { ServersTabScreen.ServerOverview(it) }
+                ?: ServersTabScreen.ServerList
             else -> ServersTabScreen.ServerList
         }
     }
@@ -206,6 +204,8 @@ private fun ServerOverviewHost(
     var showRename by remember { mutableStateOf(false) }
     var showMaxOwner by remember { mutableStateOf(false) }
     var showCascade by remember { mutableStateOf(false) }
+    var showInstall by remember { mutableStateOf(false) }
+    var showUninstall by remember { mutableStateOf(false) }
 
     LaunchedEffect(servers, serverId) {
         if (servers.isNotEmpty() && server == null) onBack()
@@ -220,6 +220,8 @@ private fun ServerOverviewHost(
             server = server,
             onOpenAccess = onOpenAccess,
             onOpenDeploy = onOpenDeploy,
+            onInstall = { showInstall = true },
+            onUninstall = { showUninstall = true },
             onBack = onBack,
             showActions = showActions,
             onShowActions = { showActions = it },
@@ -230,6 +232,8 @@ private fun ServerOverviewHost(
         )
         if (showMaxOwner) MaxOwnerDialog(server) { showMaxOwner = false }
         if (showCascade) ServerCascadeDialog(server, servers) { showCascade = false }
+        if (showInstall) ServerInstallDialog(server) { showInstall = false }
+        if (showUninstall) ServerInstallDialog(server, uninstall = true) { showUninstall = false }
         if (showRename) {
             SaveServerNameDialog(
                 initialName = server.name.ifBlank { server.ip },
@@ -266,6 +270,8 @@ private fun ServerOverviewScreen(
     server: ManagedServer,
     onOpenAccess: () -> Unit,
     onOpenDeploy: () -> Unit,
+    onInstall: () -> Unit,
+    onUninstall: () -> Unit,
     onBack: () -> Unit,
     showActions: Boolean,
     onShowActions: (Boolean) -> Unit,
@@ -296,11 +302,6 @@ private fun ServerOverviewScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    "Управление сервером",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
                     server.ip,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -326,6 +327,18 @@ private fun ServerOverviewScreen(
                     tonalElevation = 2.dp,
                     shadowElevation = 6.dp,
                 ) {
+                    DropdownMenuItem(text = { Text("Изменить доступ") }, onClick = {
+                        onShowActions(false)
+                        onOpenDeploy()
+                    })
+                    DropdownMenuItem(text = { Text("Установить / обновить MRTT") }, onClick = {
+                        onShowActions(false)
+                        onInstall()
+                    })
+                    DropdownMenuItem(text = { Text("Удалить MRTT с сервера") }, onClick = {
+                        onShowActions(false)
+                        onUninstall()
+                    })
                     DropdownMenuItem(text = { Text("Привязать MAX") }, onClick = {
                         onShowActions(false)
                         onBindMax()
@@ -421,9 +434,9 @@ private fun ServerOverviewScreen(
             item {
                 ServerActionCard(
                     icon = Icons.Filled.Settings,
-                    title = "Управление сервером",
-                    description = "SSH, порты, обновление и переустановка",
-                    onClick = onOpenDeploy,
+                    title = "Установить / обновить MRTT",
+                    description = "Установка на VPS через SSH",
+                    onClick = onInstall,
                 )
             }
         }

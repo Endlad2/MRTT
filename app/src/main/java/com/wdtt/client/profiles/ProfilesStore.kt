@@ -324,6 +324,13 @@ class ProfilesStore(context: Context) {
         }
     }
 
+    suspend fun saveProfileWorkers(id: String, workers: Int) {
+        if (id.isBlank()) return
+        dataStore.edit { prefs ->
+            if (prefs[nameKey(id)] != null) prefs[workersKey(id)] = workers.coerceIn(1, 100)
+        }
+    }
+
     suspend fun saveProfile(profile: ConnectionProfile, fromSubscriptionSync: Boolean = false) = withContext(Dispatchers.IO) {
         if (!fromSubscriptionSync && profile.groupId.isNotBlank() && isSubscriptionGroup(profile.groupId)) {
             val existing = getProfileOnce(profile.id)

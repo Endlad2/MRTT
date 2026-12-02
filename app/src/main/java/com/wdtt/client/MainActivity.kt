@@ -70,6 +70,7 @@ import com.wdtt.client.ui.AppUpdateDialog
 import com.wdtt.client.ui.ProfilesTab
 import com.wdtt.client.ui.LogsTab
 import com.wdtt.client.ui.SettingsTab
+import com.wdtt.client.ui.MrttQuickSettings
 import com.wdtt.client.ui.ServersTab
 import com.wdtt.client.ui.ExceptionsTab
 import kotlinx.coroutines.delay
@@ -200,14 +201,6 @@ class MainActivity : ComponentActivity() {
                             settingsStore.saveThemeMode(mode)
                         }
                     },
-                    isDynamicColor = isDynamicColor,
-                    onDynamicColorChange = { enabled ->
-                        scope.launch { settingsStore.saveDynamicColor(enabled) }
-                    },
-                    currentPalette = themePalette,
-                    onPaletteChange = { palette ->
-                        scope.launch { settingsStore.saveThemePalette(palette) }
-                    }
                 )
             }
         }
@@ -277,10 +270,6 @@ fun MainScreen(
     settingsStore: SettingsStore,
     themeMode: String = "system",
     onThemeChange: (String) -> Unit = {},
-    isDynamicColor: Boolean = false,
-    onDynamicColorChange: (Boolean) -> Unit = {},
-    currentPalette: String = "mrtt",
-    onPaletteChange: (String) -> Unit = {}
 ) {
     val unreadErrors by TunnelManager.unreadErrorCount.collectAsStateWithLifecycle()
     val tunnelRunning by TunnelManager.running.collectAsStateWithLifecycle()
@@ -290,6 +279,8 @@ fun MainScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showQuickSettings by rememberSaveable { mutableStateOf(false) }
+    var handledSettingsRequest by rememberSaveable { mutableLongStateOf(0L) }
     val tabStateHolder = rememberSaveableStateHolder()
     val updateCheckIntervalHours by settingsStore.updateCheckIntervalHours.collectAsStateWithLifecycle(
         initialValue = DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
@@ -325,8 +316,9 @@ fun MainScreen(
     }
 
     LaunchedEffect(openAppSettingsRequest) {
-        if (openAppSettingsRequest > 0L) {
-            selectedTab = 5
+        if (openAppSettingsRequest > handledSettingsRequest) {
+            handledSettingsRequest = openAppSettingsRequest
+            showQuickSettings = true
         }
     }
 
@@ -466,7 +458,7 @@ fun MainScreen(
                     IconButton(modifier = Modifier.size(38.dp), onClick = scanQr) {
                         Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код")
                     }
-                    IconButton(modifier = Modifier.size(38.dp), onClick = { TunnelManager.requestOpenAppSettings() }) {
+                    IconButton(modifier = Modifier.size(38.dp), onClick = { showQuickSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки")
                     }
                 }
@@ -486,16 +478,7 @@ fun MainScreen(
                             openProfiles = { selectedTab = 2 },
                             onConnectRequested = { pendingSwitchToLogs = true },
                         )
-                        5 -> SettingsTab(
-                            themeMode = themeMode,
-                            onThemeChange = onThemeChange,
-                            isDynamicColor = isDynamicColor,
-                            onDynamicColorChange = onDynamicColorChange,
-                            currentPalette = currentPalette,
-                            onPaletteChange = onPaletteChange,
-                            onConnectRequested = { pendingSwitchToLogs = true },
-                            onOpenProfiles = { selectedTab = 2 },
-                        )
+                        5 -> SettingsTab(onOpenProfiles = { selectedTab = 2 })
                         1 -> ServersTab()
                         2 -> ProfilesTab(
                             onProfileApplied = { selectedTab = 5 },
@@ -534,6 +517,8 @@ fun MainScreen(
         }
 
     }
+
+    if (showQuickSettings) MrttQuickSettings(settingsStore, themeMode, onThemeChange) { showQuickSettings = false }
 
     pendingRelease?.let { release ->
         AppUpdateDialog(

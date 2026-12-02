@@ -651,6 +651,26 @@ class SettingsStore(context: Context) {
         dataStore.edit { prefs -> prefs[SERVER_RAW_PORT] = port.coerceIn(1, 65535) }
     }
 
+    suspend fun saveWorkerCount(profileId: String, workers: Int) {
+        dataStore.edit { prefs ->
+            if (prefs[CURRENT_PROFILE_ID].orEmpty() == profileId) prefs[WORKERS_PER_HASH] = workers.coerceIn(1, 100)
+        }
+    }
+
+    suspend fun saveDirectMode(enabled: Boolean) {
+        dataStore.edit { it[NO_DTLS_ENABLED] = enabled }
+    }
+
+    suspend fun saveTransportPorts(dtls: Int, wg: Int, direct: Int, raw: Int, local: Int) {
+        dataStore.edit { prefs ->
+            prefs[SERVER_DTLS_PORT] = dtls
+            prefs[SERVER_WG_PORT] = wg
+            prefs[SERVER_DIRECT_PORT] = direct
+            prefs[SERVER_RAW_PORT] = raw
+            prefs[LISTEN_PORT] = local
+        }
+    }
+
     suspend fun saveTurnTransport(transport: String) {
         val normalized = normalizeTurnTransport(transport)
         dataStore.edit { prefs ->
