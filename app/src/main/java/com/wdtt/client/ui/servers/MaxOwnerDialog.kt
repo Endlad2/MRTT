@@ -1,12 +1,15 @@
 package com.wdtt.client.ui
 
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +24,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,7 +44,6 @@ import com.wdtt.client.PersonalMax
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -55,7 +57,7 @@ private val accountIdPattern = Regex("[A-Za-z0-9_-]{1,64}")
 internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? = null,
     onSaved: suspend (String) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val background = MaterialTheme.colorScheme.background.toArgb()
     var account by remember { mutableStateOf(existingId ?: "max-owner") }
     var opened by remember { mutableStateOf(server == null) }
     var busy by remember { mutableStateOf(false) }
@@ -64,12 +66,21 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
     val owner = LocalLifecycleOwner.current
     var status by remember { mutableStateOf("Ожидание входа. Войдите в свой аккаунт MAX.") }
     var failure by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
     var pageReady by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val currentOnSaved by rememberUpdatedState(onSaved)
-    LaunchedEffect(view, retry) {
+    LaunchedEffect(view, retry, pageReady, loadError) {
+        if (view == null || pageReady || loadError != null) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(30_000)
+            loadError = "Форма входа MAX не загрузилась."
+        }
+    }
+    LaunchedEffect(view, retry, loadError) {
         val browser = view ?: return@LaunchedEffect
+        if (loadError != null) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (!saved && !failure) {
                 val response = kotlinx.coroutines.withTimeoutOrNull(4000) { suspendCancellableCoroutine<String?> { waiter ->
@@ -77,6 +88,7 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                 } }
                 val session = runCatching { JSONObject(response.orEmpty()) }.getOrNull()
                 if (session != null) {
+                    if (session.optBoolean("ready")) pageReady = true
                     val token = session.optString("token")
                     val device = session.optString("device")
                     val group = maxGroupFromUrl(session.optString("url"))
@@ -127,27 +139,61 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                         Text("Привязка MAX", style = MaterialTheme.typography.titleMedium)
                         IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.Filled.Close, "Закрыть") }
                     }
-                    Text(status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
-                        color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(loadError ?: if (pageReady) status else "Загружаем MAX…",
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+                        color = if (failure || loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         AndroidView(factory = { ctx ->
                             WebView(ctx).apply {
+                                setBackgroundColor(background)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
-                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                val cookies = CookieManager.getInstance()
+                                cookies.setAcceptCookie(true)
+                                cookies.setAcceptThirdPartyCookies(this, false)
                                 webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean = !allowedMAXPage(r.url)
-                                    override fun onPageFinished(v: WebView, url: String) { pageReady = true }
+                                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                                        if (allowedMAXPage(r.url) || r.url.toString() == "about:blank") return false
+                                        if (r.isForMainFrame && !pageReady) loadError = "MAX перенаправил на неподдерживаемую страницу."
+                                        return true
+                                    }
+
+                                    override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                        pageReady = false
+                                    }
+
+                                    override fun onReceivedError(v: WebView, r: WebResourceRequest, error: WebResourceError) {
+                                        if (r.isForMainFrame || !pageReady && isMAXScript(r.url)) {
+                                            loadError = "Не удалось загрузить MAX. Проверьте подключение к интернету."
+                                        }
+                                    }
+
+                                    override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, response: WebResourceResponse) {
+                                        if (r.isForMainFrame || !pageReady && isMAXScript(r.url)) {
+                                            loadError = "MAX не загрузился (HTTP ${response.statusCode})."
+                                        }
+                                    }
                                 }
                                 view = this
                                 loadUrl(MAX_WEB)
                             }
                         }, modifier = Modifier.fillMaxSize(), onReset = null, onRelease = { it.stopLoading(); it.destroy(); view = null })
-                        if ((!pageReady && !failure) || busy) CircularProgressIndicator()
+                        if ((!pageReady && loadError == null && !failure) || busy) CircularProgressIndicator()
                     }
-                    if (failure) TextButton(onClick = { failure = false; retry++ }) { Text("Повторить") }
+                    if (failure || loadError != null) TextButton(onClick = {
+                        if (loadError != null) {
+                            pageReady = false
+                            loadError = null
+                            view?.loadUrl(MAX_WEB, mapOf("Cache-Control" to "no-cache"))
+                        }
+                        failure = false
+                        retry++
+                    }) { Text("Повторить") }
                     if (saved) Button(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("Готово") }
                 }
             }
@@ -177,7 +223,11 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
 }
 
 private fun allowedMAXPage(uri: Uri): Boolean = uri.scheme == "https" && uri.userInfo == null &&
-    uri.port in listOf(-1, 443) && uri.host in listOf("web.max.ru", "id.vk.com", "id.vk.ru")
+    uri.port in listOf(-1, 443) && uri.host?.let { host ->
+        host == "web.max.ru" || host == "vk.com" || host.endsWith(".vk.com") || host == "vk.ru" || host.endsWith(".vk.ru")
+    } == true
+
+private fun isMAXScript(uri: Uri): Boolean = uri.host == "web.max.ru" && uri.path.orEmpty().endsWith(".js")
 
 private fun maxGroupFromUrl(url: String): String? {
     val uri = Uri.parse(url)
@@ -217,10 +267,11 @@ internal fun providerImportCommand(id: String): String = """
 
 private val readMAXSession = """
     (() => {
-        if (location.origin !== '$MAX_WEB') return null;
+        const ready = document.readyState !== 'loading' && !!document.body?.innerText.trim();
+        if (location.origin !== '$MAX_WEB' || !ready) return {ready};
         const parse = value => { try { return JSON.parse(value); } catch { return value; } };
         const auth = parse(localStorage.getItem('__oneme_auth'));
-        if (typeof auth?.token !== 'string') return null;
+        if (typeof auth?.token !== 'string') return {ready};
         const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
         const fields = value => [value?.deviceId, value?.device_id, value?.deviceID, value?.device?.id];
         const candidates = [...fields(auth)];
@@ -232,7 +283,7 @@ private val readMAXSession = """
             if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
         }
         const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}${'$'}/.test(value));
-        return {url: location.href, token: auth.token, device, agent: navigator.userAgent, locale: navigator.language,
+        return {ready, url: location.href, token: auth.token, device, agent: navigator.userAgent, locale: navigator.language,
             screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
             zone: Intl.DateTimeFormat().resolvedOptions().timeZone};
     })()

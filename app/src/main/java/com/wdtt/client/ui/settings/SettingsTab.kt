@@ -97,13 +97,14 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 }
             }
             ConnectionModeSwitch(
-                options = listOf(ConnectionModeOption("own", "Свой аккаунт"), ConnectionModeOption("server", "Серверная привязка")),
+                options = listOf(
+                    ConnectionModeOption("own", "Свой аккаунт"),
+                    ConnectionModeOption("server", "Серверная привязка", enabled = ready),
+                ),
                 selected = if (serverSelected) "server" else "own",
                 enabled = enabled && bindingResult != null,
                 onSelect = { source ->
-                    if (!ready) {
-                        message = "Сначала выберите профиль со ссылкой MRTT."
-                    } else scope.launch {
+                    scope.launch {
                         val changed = withContext(Dispatchers.IO) {
                             runCatching { TurnBindings(context).selectSource(profileId, endpoint, source == "server") }.getOrDefault(false)
                         }
@@ -149,31 +150,27 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
             }
         }
         if (provider == "vk" && !serverSelected) {
-            AppSectionCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Мой аккаунт VK", style = MaterialTheme.typography.bodyMedium)
-                        if (vkSignedIn) Text(vkId?.let { "ID: $it" } ?: "Аккаунт привязан",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Мой аккаунт VK", style = MaterialTheme.typography.titleMedium)
+                if (vkSignedIn) Text(vkId?.let { "ID: $it" } ?: "Аккаунт привязан",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(enabled = enabled && !loginBusy, modifier = Modifier.fillMaxWidth(), shape = CircleShape, onClick = {
+                    if (vkSignedIn) {
+                        VkAuthWebViewManager.clearVkAuthCookies()
+                        vkSignedIn = false
+                        vkId = null
+                    } else scope.launch {
+                        loginBusy = true
+                        try {
+                            VkAuthWebViewManager.loginOnly(context).getOrThrow()
+                            vkSignedIn = true
+                            vkId = withContext(Dispatchers.IO) { VkAuthWebViewManager.accountId() }
+                            message = ""
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { message = "Не удалось завершить вход в VK." }
+                        finally { loginBusy = false }
                     }
-                    TextButton(enabled = enabled && !loginBusy, onClick = {
-                        if (vkSignedIn) {
-                            VkAuthWebViewManager.clearVkAuthCookies()
-                            vkSignedIn = false
-                            vkId = null
-                        } else scope.launch {
-                            loginBusy = true
-                            try {
-                                VkAuthWebViewManager.loginOnly(context).getOrThrow()
-                                vkSignedIn = true
-                                vkId = withContext(Dispatchers.IO) { VkAuthWebViewManager.accountId() }
-                                message = ""
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { message = "Не удалось завершить вход в VK." }
-                            finally { loginBusy = false }
-                        }
-                    }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти" else "Вход") }
-                }
+                }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти из VK" else "Войти в VK") }
             }
         }
 

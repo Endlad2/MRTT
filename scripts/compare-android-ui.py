@@ -111,10 +111,16 @@ def exercise(version, apk, package):
         find("Привязать MAX")
         tap("VK")
         find("Мой аккаунт VK")
-        tap("Серверная привязка")
-        find("Сначала выберите профиль со ссылкой MRTT.")
+        find("Войти в VK")
+        server_binding = find("Серверная привязка")
+        assert server_binding.get("enabled") == "false", "Server binding must be disabled without a profile"
         find("Свой аккаунт")
         capture(version, "binding-no-profile")
+        tap("MAX")
+        tap("Привязать MAX")
+        find("Войдите в MAX по QR-коду", "Войти по номеру телефона", "Войти по QR-коду", "С каким номером телефона хотите войти?")
+        capture(version, "max-login")
+        tap("Закрыть")
 
     tabs = [find(tab) for tab in ("Профили", "Серверы", "Транспорт", "Логи")]
     adb("shell", "dumpsys", "gfxinfo", package, "reset")

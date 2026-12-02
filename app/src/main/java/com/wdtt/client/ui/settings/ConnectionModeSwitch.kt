@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 internal data class ConnectionModeOption(
     val mode: String,
     val label: String,
+    val enabled: Boolean = true,
 )
 
 @Composable
@@ -49,16 +50,17 @@ internal fun ConnectionModeSwitch(
     Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { option ->
                 val isSelected = option.mode == selected
+                val optionEnabled = enabled && option.enabled
                 val ink by animateColorAsState(if (isSelected) colors.onSurface else colors.onSurfaceVariant, label = "segment label")
                 Surface(
                     modifier = Modifier
-                        .weight(1f).heightIn(min = 48.dp).alpha(if (enabled) 1f else .6f)
+                        .weight(1f).heightIn(min = 48.dp).alpha(if (optionEnabled) 1f else .6f)
                         .mrttGlass(shape, isSelected).clip(shape)
                         .selectable(
                             selected = isSelected,
-                            enabled = enabled,
+                            enabled = optionEnabled,
                             role = Role.RadioButton,
-                            onClick = { if (!isSelected) onSelect(option.mode) },
+                            onClick = { if (optionEnabled && !isSelected) onSelect(option.mode) },
                         ),
                     shape = shape,
                     color = Color.Transparent,
