@@ -52,7 +52,12 @@ object PingHelper {
                 "-password", profile.password,
                 "-go-dns", goDnsArg,
             )
-            if (binding == null) {
+            if (binding == null && bindings.providerForProfile(profile.id, peerWithPort) == "max") {
+                val creds = PersonalMax(context).credentials()
+                val file = VkAuthWebViewManager.writeCredsFile(context, mapOf(PersonalMax.TURN_KEY to creds), temporary = true)
+                credsFile = file
+                cmd += listOf("-personal-max", "-vk", PersonalMax.TURN_KEY, "-vk-creds-file", file.absolutePath)
+            } else if (binding == null) {
                 if (!vkPingMutex.tryLock()) return@withContext -1L
                 try {
                     if (TunnelManager.running.value || TunnelManager.isConnecting.value) return@withContext -1L

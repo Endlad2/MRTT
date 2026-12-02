@@ -1,5 +1,8 @@
 package com.wdtt.client
 
+import com.wdtt.client.ui.DeploymentStatusButton
+import com.wdtt.client.ui.SshHostConfirmation
+
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.selection.selectable
@@ -58,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -482,6 +486,7 @@ fun MainScreen(
                     IconButton(modifier = Modifier.size(38.dp), onClick = { showQuickSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки", tint = MaterialTheme.colorScheme.onSurface)
                     }
+                    DeploymentStatusButton()
                 }
             },
         ) { padding ->
@@ -540,6 +545,7 @@ fun MainScreen(
     }
 
     if (showQuickSettings) MrttQuickSettings(settingsStore, themeMode, onThemeChange) { showQuickSettings = false }
+    SshHostConfirmation()
 
     pendingRelease?.let { release ->
         AppUpdateDialog(
@@ -579,6 +585,9 @@ private fun ProxyNavigationBar(
     val unselectedColor = colors.onSurfaceVariant
     val shellShape = RoundedCornerShape(28.dp)
     val tabShape = RoundedCornerShape(24.dp)
+    val selectedIndex = navItems.indexOfFirst { it.id == selectedTab }.coerceAtLeast(0)
+    val position = animateFloatAsState(selectedIndex.toFloat(), tween(180), label = "tab highlight")
+    val textMeasurer = rememberTextMeasurer()
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -591,16 +600,29 @@ private fun ProxyNavigationBar(
             tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth().mrttGlass(shellShape)
         ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(66.dp).padding(4.dp)) {
+                val cell = maxWidth / navItems.size
+                val labelStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                val density = LocalDensity.current
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                val fontSizes = remember(navItems, labelStyle, cell, density, textMeasurer) {
+                    val available = with(density) { (cell - 6.dp).toPx() }.coerceAtLeast(1f)
+                    navItems.associate { item ->
+                        val width = textMeasurer.measure(item.label, labelStyle, softWrap = false, maxLines = 1).size.width
+                        item.id to (10f * (available / width.coerceAtLeast(1)).coerceAtMost(1f)).sp
+                    }
+                }
+                Box(Modifier.width(cell).fillMaxHeight().graphicsLayer {
+                    translationX = cell.toPx() * position.value * if (rtl) -1f else 1f
+                }.mrttGlass(tabShape, selected = true))
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth().height(66.dp)
-                        .padding(4.dp)
+                        .fillMaxSize()
                         .selectableGroup()
                 ) {
                     navItems.forEachIndexed { index, item ->
                         val selected = item.id == selectedTab
                         val iconColor = if (selected) colors.onSurface else unselectedColor
-                        val highlight = animateFloatAsState(if (selected) 1f else 0f, tween(120), label = "tab highlight")
 
                         Box(
                             modifier = Modifier
@@ -610,8 +632,6 @@ private fun ProxyNavigationBar(
                                 .selectable(selected, role = Role.Tab, onClick = { onTabSelected(index) }),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(Modifier.matchParentSize().graphicsLayer { alpha = highlight.value }
-                                .mrttGlass(tabShape, selected = true))
                             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(contentAlignment = Alignment.TopEnd) {
@@ -635,11 +655,10 @@ private fun ProxyNavigationBar(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = item.label,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.1.sp
+                                    fontSize = fontSizes.getValue(item.id),
                                 ),
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = iconColor,
@@ -651,6 +670,7 @@ private fun ProxyNavigationBar(
                         }
                     }
                 }
+            }
         }
     }
 }

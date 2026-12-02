@@ -37,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.wdtt.client.ManagedServer
+import com.wdtt.client.PersonalMax
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,12 +52,12 @@ private val groupIdPattern = Regex("-?[0-9]{1,63}")
 private val accountIdPattern = Regex("[A-Za-z0-9_-]{1,64}")
 
 @Composable
-internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null,
+internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? = null,
     onSaved: suspend (String) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var account by remember { mutableStateOf(existingId ?: "max-owner") }
-    var opened by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(server == null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var view by remember { mutableStateOf<WebView?>(null) }
@@ -95,7 +96,8 @@ internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null,
                                 .put("token", token).put("device_id", device).put("user_agent", agent).toString().toByteArray()
                             try {
                                 withContext(Dispatchers.IO) {
-                                    ManagedServerSSH.connect(context, server).use { it.runRoot(providerImportCommand(account), body) }
+                                    if (server == null) PersonalMax(context).bind(JSONObject(body.toString(Charsets.UTF_8)))
+                                    else ManagedServerSSH.connect(context, server).use { it.runRoot(providerImportCommand(account), body) }
                                 }
                                 currentOnSaved(account)
                                 saved = true
@@ -103,7 +105,8 @@ internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null,
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) {
                                 failure = true
-                                status = "Не удалось сохранить привязку. Проверьте SSH и обновите сервер MRTT."
+                                status = if (server == null) "Не удалось сохранить привязку MAX на телефоне."
+                                    else "Не удалось сохранить привязку. Проверьте SSH и обновите сервер MRTT."
                             } finally {
                                 body.fill(0)
                                 busy = false
@@ -153,7 +156,7 @@ internal fun MaxOwnerDialog(server: ManagedServer, existingId: String? = null,
     }
     MrttDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("${if (existingId == null) "Привязать" else "Обновить"} MAX · ${server.name.ifBlank { server.ip }}") },
+        title = { Text("Привязка MAX") },
         text = {
             Column {
                 if (!opened) {

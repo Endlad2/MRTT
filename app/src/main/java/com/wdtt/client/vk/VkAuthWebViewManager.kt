@@ -1,5 +1,7 @@
 package com.wdtt.client
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -775,6 +777,11 @@ object VkAuthWebViewManager {
 
     fun hasVkSessionCookie(): Boolean = vkRemixSid().isNotBlank()
 
+    internal fun accountId(): String? = buildVkCookieHeader().split(';').asSequence().map(String::trim)
+        .firstNotNullOfOrNull { cookie -> cookie.removePrefix("remixuid=").takeIf {
+            cookie.startsWith("remixuid=") && it.isNotEmpty() && it.all(Char::isDigit)
+        } }
+
     /** Получить access_token для VK API (автогенерация хешей звонков). */
     suspend fun obtainAccessToken(context: Context): Result<String> {
         if (!hasVkSessionCookie()) {
@@ -1199,14 +1206,16 @@ class VkAuthActivity : ComponentActivity() {
         )
 
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            val store = remember { SettingsStore(this@VkAuthActivity) }
+            val theme by store.themeMode.collectAsStateWithLifecycle(initialValue = "system")
+            WDTTTheme(themeMode = theme, themePalette = "mrtt") {
                 var isLoading by rememberSaveable { mutableStateOf(true) }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = MaterialTheme.colorScheme.background
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1228,7 +1237,7 @@ class VkAuthActivity : ComponentActivity() {
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Закрыть",
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }

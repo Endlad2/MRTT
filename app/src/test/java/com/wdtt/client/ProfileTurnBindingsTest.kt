@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProfileTurnBindingsTest {
+    @Test
+    fun vkCreatesOnlyEnoughCallsForSelectedWorkers() {
+        assertEquals(1, SettingsStore.vkCallCount(1))
+        assertEquals(1, SettingsStore.vkCallCount(9))
+        assertEquals(2, SettingsStore.vkCallCount(10))
+        assertEquals(10, SettingsStore.vkCallCount(90))
+        assertEquals(10, SettingsStore.vkCallCount(100))
+    }
+
     private fun grant(provider: String): TurnBindingConfig = TurnBindingConfig.parse(
         """{"provider":"$provider","peer":"vpn.example:56000","url":"https://vpn.example/api/turn-binding","grant":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""",
     )

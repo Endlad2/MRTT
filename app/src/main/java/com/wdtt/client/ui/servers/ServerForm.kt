@@ -148,30 +148,34 @@ internal fun ServerInstallDialog(server: ManagedServer, uninstall: Boolean = fal
         confirmButton = {
             if (!progress) TextButton(enabled = !otherDeploy || outcome is DeployOutcome.Success, onClick = {
                 if (outcome is DeployOutcome.Success) { onClose(); return@TextButton }
+                if (!uninstall) {
+                    if (DeploymentQueue.start(context, listOf(server))) onClose()
+                    else Toast.makeText(context, "Установка уже выполняется", Toast.LENGTH_SHORT).show()
+                    return@TextButton
+                }
                 scope.launch {
+                    if (DeploymentQueue.running) return@launch
                     progress = true
                     outcome = null
                     val app = context.applicationContext
                     try {
                         DeployManager.init(app)
                         app.startForegroundService(Intent(app, TunnelService::class.java).apply { action = "DEPLOY_START" })
-                        if (uninstall) {
-                            DeployManager.startDeploy()
-                            withContext(Dispatchers.IO) {
-                                val script = app.assets.open("deploy.sh").use { it.readBytes() }
-                                val sshPort = server.sshPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
-                                ManagedServerSSH.connect(app, server).use { ssh ->
-                                    ssh.runRoot("WDTT_DTLS_PORT=${server.dtlsPort} WDTT_WG_PORT=${server.wgPort} WDTT_SSH_PORT=$sshPort bash -s -- uninstall", script)
-                                }
+                        DeployManager.startDeploy()
+                        withContext(Dispatchers.IO) {
+                            val script = app.assets.open("deploy.sh").use { it.readBytes() }
+                            val sshPort = server.sshPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
+                            ManagedServerSSH.connect(app, server).use { ssh ->
+                                ssh.runRoot("WDTT_DTLS_PORT=${server.dtlsPort} WDTT_WG_PORT=${server.wgPort} WDTT_SSH_PORT=$sshPort bash -s -- uninstall", script)
                             }
-                            outcome = DeployOutcome.Success
-                        } else performMultiDeploy(app, listOf(server), {}, { _, result -> outcome = result })
+                        }
+                        outcome = DeployOutcome.Success
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         outcome = DeployOutcome.Failed("Операция не выполнена")
                     } finally {
-                        if (uninstall) DeployManager.stopDeploy()
+                        DeployManager.stopDeploy()
                         runCatching { app.startService(Intent(app, TunnelService::class.java).apply { action = "DEPLOY_STOP" }) }
                         progress = false
                     }

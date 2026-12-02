@@ -179,6 +179,7 @@ func main() {
 	vkAuthMode := flag.String("vk-auth", "account", "авторизация через аккаунт VK")
 	vkAnonPath := flag.String("vk-anon-path", "vkcalls", "анонимный путь VK TURN (vkcalls/legacy)")
 	vkCredsFile := flag.String("vk-creds-file", "", "файл с TURN кредами от аккаунта VK")
+	personalMAX := flag.Bool("personal-max", false, "TURN личной сессии MAX передаётся локальным UI")
 	goDNS := flag.String("go-dns", "yandex", "DNS для VK (yandex/cloudflare/google, doh-yandex/doh-cloudflare/doh-google, custom:IP или doh:URL)")
 	dnsFallback := flag.String("dns-fallback", "", "DNS текущей сети (оператора/роутера) через запятую — запасной для -go-dns, основной для -go-dns operator")
 	obfsMode := flag.String("obfs", "audio", "режим обфускации (audio/video)")
@@ -295,10 +296,18 @@ func main() {
 	}
 
 	maxWorkers := 162
-	if binding != nil {
+	if *personalMAX {
+		if binding != nil || len(hashes) != 1 || hashes[0] != "personal-max" || *vkCredsFile == "" {
+			log.Fatal("MAX требует TURN от локальной авторизованной сессии")
+		}
+		if _, _, _, ok := getInjectedTurnCreds(hashes[0]); !ok {
+			log.Fatal("MAX TURN credentials missing")
+		}
+	}
+	if binding != nil || *personalMAX {
 		maxWorkers = 100
 	} else if getVkAuthMode() == "account" {
-		maxWorkers = max(4, len(hashes))
+		maxWorkers = len(hashes) * workersPerGroup
 	}
 	*numW = min(maxWorkers, max(*numW, len(hashes)))
 	groupSizes := workerGroupSizes(*numW, len(hashes), maxWorkers)

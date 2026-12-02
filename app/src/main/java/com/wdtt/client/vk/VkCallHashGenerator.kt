@@ -36,7 +36,7 @@ object VkCallHashGenerator {
                     IllegalStateException("Не удалось создать звонок VK (${index + 1}/$total)")
                 )
             val hash = stripVkUrlStatic(joinLink)
-            if (hash.length < 16) {
+            if (hash.length < 16 || hash in hashes) {
                 return@withContext Result.failure(
                     IllegalStateException("VK вернул некорректную ссылку на звонок")
                 )

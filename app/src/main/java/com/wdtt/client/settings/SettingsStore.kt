@@ -24,11 +24,11 @@ import kotlinx.coroutines.sync.withLock
 class SettingsStore(context: Context) {
     private val appContext = context.applicationContext
     companion object {
-        /** Макс. потоков при входе через аккаунт VK (лимит TURN relay на звонок). */
-        const val VK_ACCOUNT_MAX_WORKERS = 10
         /** Потоков в одной группе Go-клиента (workersPerGroup). */
         const val WORKERS_PER_VK_GROUP = 9
         const val MAX_VK_HASHES = 10
+        const val VK_ACCOUNT_MAX_WORKERS = MAX_VK_HASHES * WORKERS_PER_VK_GROUP
+        internal fun vkCallCount(workers: Int): Int = (workers.coerceIn(1, VK_ACCOUNT_MAX_WORKERS) - 1) / WORKERS_PER_VK_GROUP + 1
         /** Потолок потоков Go-клиента (go_client/main.go, maxWorkers). */
         const val MAX_TOTAL_WORKERS = 162
 

@@ -410,10 +410,13 @@ object TunnelManager {
                     return@launch
                 }
 
+                val personalMax = binding == null && withContext(Dispatchers.IO) {
+                    TurnBindings(appContext).providerForProfile(params.profileId, params.peer) == "max"
+                }
                 val totalWorkers = binding?.workerCount(params.workersPerHash)
-                    ?: params.workersPerHash.coerceIn(1, SettingsStore.VK_ACCOUNT_MAX_WORKERS)
+                    ?: params.workersPerHash.coerceIn(1, if (personalMax) PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS)
                 updateLog("config_info", binding?.let { "${it.label}, потоков=$totalWorkers" }
-                    ?: "Аккаунт VK, потоков=$totalWorkers", 1)
+                    ?: "Аккаунт ${if (personalMax) "MAX" else "VK"}, потоков=$totalWorkers", 1)
 
 
                 // CRITICAL FIX: Use nativeLibraryDir with extractNativeLibs="true"
@@ -615,27 +618,35 @@ object TunnelManager {
                 }
 
                     try {
-                        if (!VkAuthWebViewManager.hasVkSessionCookie()) {
-                            VkAuthWebViewManager.loginOnly(appContext).getOrThrow()
-                        }
-                        stats.value = "VK: создание звонков…"
-                        val hashList = VkCallHashGenerator.generateHashes(appContext, totalWorkers).getOrThrow()
-                        cmd.addAll(listOf("-vk", hashList.joinToString(",")))
-                        stats.value = "VK: вход в звонок…"
-                        updateLog("vk_auth_start", "[VK Auth] Вход в звонок…", 5, false)
-                        setConnectionPipelineCurrent(ConnectionStep.VK)
-                        val credsByHash = VkAuthWebViewManager.authenticateAll(appContext, hashList)
+                         val account = if (personalMax) "MAX" else "VK"
+                         val credsByHash = if (personalMax) {
+                             stats.value = "MAX: получение TURN…"
+                             cmd.addAll(listOf("-personal-max", "-vk", PersonalMax.TURN_KEY))
+                             mapOf(PersonalMax.TURN_KEY to PersonalMax(appContext).credentials())
+                         } else {
+                             if (!VkAuthWebViewManager.hasVkSessionCookie()) {
+                                 VkAuthWebViewManager.loginOnly(appContext).getOrThrow()
+                             }
+                             stats.value = "VK: создание звонков…"
+                             val calls = SettingsStore.vkCallCount(totalWorkers)
+                             val hashList = VkCallHashGenerator.generateHashes(appContext, calls).getOrThrow()
+                             cmd.addAll(listOf("-vk", hashList.joinToString(",")))
+                             stats.value = "VK: вход в звонок…"
+                             updateLog("vk_auth_start", "[VK Auth] Вход в звонок…", 5, false)
+                             setConnectionPipelineCurrent(ConnectionStep.VK)
+                             VkAuthWebViewManager.authenticateAll(appContext, hashList)
+                         }
                         val credsFile = VkAuthWebViewManager.writeCredsFile(appContext, credsByHash)
                         cmd.add("-vk-creds-file")
                         cmd.add(credsFile.absolutePath)
                         stats.value = "Запуск туннеля…"
-                        updateLog("vk_auth_ok", "[VK Auth] TURN OK (${credsByHash.size})", 5, false)
+                         updateLog("account_turn_ready", "TURN $account: наборов ${credsByHash.size}", 5, false)
                         advanceConnectionPipeline(ConnectionStep.VK, ConnectionStep.WRAP)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         val msg = e.message ?: e::class.java.simpleName
-                        updateLog("vk_auth_fail", "Ошибка авторизации VK: $msg", 99, true)
+                         updateLog("vk_auth_fail", "Ошибка авторизации ${if (personalMax) "MAX" else "VK"}: $msg", 99, true)
                         failConnectionPipeline(ConnectionStep.VK)
                         abortStart(isSwitching, msg)
                         return@launch
@@ -1925,7 +1936,8 @@ object TunnelManager {
         }
         updateLog("vk_auth_refresh", "[VK Auth] Обновление TURN для ${hash.take(8)}…", 5, false)
         try {
-            val result = VkAuthWebViewManager.authenticate(ctx, hash)
+            val result = if (hash == PersonalMax.TURN_KEY) Result.success(PersonalMax(ctx).credentials())
+                else VkAuthWebViewManager.authenticate(ctx, hash)
             val creds = result.getOrElse {
                 writeTurnCredsError()
                 updateLog("vk_auth_refresh_fail", "[VK Auth] Ошибка: ${it.message}", 99, true)

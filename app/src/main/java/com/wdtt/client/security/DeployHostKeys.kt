@@ -1,8 +1,6 @@
 package com.wdtt.client
 
-import android.app.AlertDialog
 import android.content.Context
-import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import com.jcraft.jsch.HostKey
@@ -12,6 +10,8 @@ import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal class DeployHostKeys(context: Context) : HostKeyRepository {
     private val trust = context.applicationContext.getSharedPreferences("deploy_ssh_hosts", Context.MODE_PRIVATE)
@@ -46,32 +46,25 @@ internal class DeployHostKeys(context: Context) : HostKeyRepository {
     private fun confirm(host: String, fingerprint: String): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
 
-        val handler = Handler(Looper.getMainLooper())
-        val approved = AtomicBoolean(false)
-        val finished = CountDownLatch(1)
-        var dialog: AlertDialog? = null
-        handler.post {
-            val activity = MainActivity.currentActivity
-            if (activity == null || activity.isFinishing || activity.isDestroyed) {
-                finished.countDown()
-            } else {
-                dialog = AlertDialog.Builder(activity)
-                    .setTitle("Проверить ключ SSH")
-                    .setMessage("$host\n\n$fingerprint\n\nСверьте отпечаток с сервером перед подключением.")
-                    .setNegativeButton("Отмена", null)
-                    .setPositiveButton("Доверять") { _, _ -> approved.set(true) }
-                    .setOnDismissListener { finished.countDown() }
-                    .show()
-            }
-        }
+        val prompt = Confirmation(host, fingerprint)
+        if (!pending.compareAndSet(null, prompt)) return false
         return try {
-            finished.await(45, TimeUnit.SECONDS) && approved.get()
+            prompt.await()
         } finally {
-            handler.post { dialog?.dismiss() }
+            pending.compareAndSet(prompt, null)
         }
     }
 
-    private companion object {
-        val pinLock = Any()
+    internal class Confirmation(val host: String, val fingerprint: String) {
+        private val approved = AtomicBoolean(false)
+        private val finished = CountDownLatch(1)
+        fun answer(trusted: Boolean) { approved.set(trusted); finished.countDown() }
+        fun await() = finished.await(90, TimeUnit.SECONDS) && approved.get()
+    }
+
+    internal companion object {
+        private val pinLock = Any()
+        private val pending = MutableStateFlow<Confirmation?>(null)
+        val confirmation = pending.asStateFlow()
     }
 }

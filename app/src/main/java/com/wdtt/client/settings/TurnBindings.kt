@@ -89,10 +89,14 @@ internal data class ProfileTurnBindings(
 }
 
 internal class TurnBindings(context: Context) {
+    private val app = context.applicationContext
     private val values = context.applicationContext.getSharedPreferences("server_turn_bindings", Context.MODE_PRIVATE)
     private val secrets = SecureStringStore(context)
     private val profiles = ProfilesStore(context)
     private val settings = SettingsStore(context)
+
+    suspend fun providerForProfile(profileId: String, peer: String): String =
+        settings.transportProvider(profileId).first() ?: storedOptions(profileId, peer)?.selected ?: "vk"
 
     suspend fun forProfile(profileId: String, peer: String): TurnBindingConfig? {
         val saved = storedOptions(profileId, peer)
@@ -102,17 +106,11 @@ internal class TurnBindings(context: Context) {
                 "В этом профиле нет серверного доступа ${provider.uppercase()}."
             }.also { requirePeer(it, peer) }
         }
-        return if (provider == "max") checkNotNull(ownMax(profileId, peer)) { "Привяжите свой аккаунт MAX." } else null
+        return if (provider == "max" && PersonalMax(app).group() == null) ownMax(profileId, peer) else null
     }
 
     fun ownMax(profileId: String, peer: String): TurnBindingConfig? = values.getString("own-max:$profileId", null)?.let {
         TurnBindingConfig.parse(checkNotNull(secrets.decrypt(it))).takeIf { config -> config.peer == peer }
-    }
-
-    fun saveOwnMax(profileId: String, peer: String, text: String) {
-        val config = TurnBindingConfig.parse(text)
-        require(profileId.isNotBlank() && config.provider == "max" && config.peer == peer)
-        check(values.edit().putString("own-max:$profileId", secrets.encrypt(config.encode())).commit())
     }
 
     suspend fun options(profileId: String, peer: String): ProfileTurnBindings? =

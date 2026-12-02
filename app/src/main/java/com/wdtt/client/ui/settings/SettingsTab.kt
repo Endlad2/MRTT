@@ -62,12 +62,17 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
     var loginBusy by remember { mutableStateOf(false) }
     var checking by remember(profileId, endpoint) { mutableStateOf(false) }
     var vkSignedIn by remember { mutableStateOf(false) }
-    var maxServer by remember(profileId, endpoint) { mutableStateOf<ManagedServer?>(null) }
-    val ownMax by produceState<TurnBindingConfig?>(null, profileId, endpoint, revision) {
-        value = withContext(Dispatchers.IO) { runCatching { TurnBindings(context).ownMax(profileId, endpoint) }.getOrNull() }
+    var vkId by remember { mutableStateOf<String?>(null) }
+    var showMaxAuth by remember { mutableStateOf(false) }
+    val maxGroup by produceState<String?>(null, revision) {
+        value = withContext(Dispatchers.IO) { runCatching { PersonalMax(context).group() }.getOrNull() }
     }
     LaunchedEffect(Unit) {
-        vkSignedIn = withContext(Dispatchers.IO) { VkAuthWebViewManager.hasVkSessionCookie() }
+        val (signedIn, id) = withContext(Dispatchers.IO) {
+            VkAuthWebViewManager.hasVkSessionCookie() to VkAuthWebViewManager.accountId()
+        }
+        vkSignedIn = signedIn
+        vkId = id
     }
 
     Column(
@@ -136,38 +141,32 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
         if (provider == "max" && !serverSelected) {
             AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("MAX", style = MaterialTheme.typography.titleMedium)
-                Text(if (ownMax != null) "MAX привязан" else "Войдите в MAX и откройте нужную группу.",
+                Text(if (maxGroup != null) "Группа: $maxGroup" else "Войдите в MAX и откройте нужную группу.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(enabled = enabled, onClick = {
-                    scope.launch {
-                        if (!ready) {
-                            message = "Сначала выберите профиль вашего сервера."
-                        } else {
-                            val owner = ServersStore(context).servers.first().firstOrNull {
-                                PeerAddress.host(it.ip).equals(PeerAddress.host(endpoint), true) && it.adminCertPin.isNotBlank()
-                            }
-                            if (owner == null) message = "Для своего аккаунта MAX добавьте и установите этот VPS во вкладке «Серверы»."
-                            else maxServer = owner
-                        }
-                    }
-                }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
-                    Text(if (ownMax == null) "Привязать MAX" else "Изменить привязку")
+                Button(enabled = enabled, onClick = { showMaxAuth = true }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
+                    Text(if (maxGroup == null) "Привязать MAX" else "Изменить привязку")
                 }
             }
         }
         if (provider == "vk" && !serverSelected) {
             AppSectionCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Мой аккаунт VK", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text("Мой аккаунт VK", style = MaterialTheme.typography.bodyMedium)
+                        if (vkSignedIn) Text(vkId?.let { "ID: $it" } ?: "Аккаунт привязан",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     TextButton(enabled = enabled && !loginBusy, onClick = {
                         if (vkSignedIn) {
                             VkAuthWebViewManager.clearVkAuthCookies()
                             vkSignedIn = false
+                            vkId = null
                         } else scope.launch {
                             loginBusy = true
                             try {
                                 VkAuthWebViewManager.loginOnly(context).getOrThrow()
                                 vkSignedIn = true
+                                vkId = withContext(Dispatchers.IO) { VkAuthWebViewManager.accountId() }
                                 message = ""
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { message = "Не удалось завершить вход в VK." }
@@ -193,8 +192,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
             TransportNetworkOptions(store, enabled)
             key(profileId) {
-                val grant = binding ?: ownMax?.takeIf { provider == "max" && !serverSelected }
-                WorkerControls(workers, grant?.workers ?: SettingsStore.VK_ACCOUNT_MAX_WORKERS, enabled) { target ->
+                val limit = binding?.workers ?: if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS
+                WorkerControls(workers, limit, enabled) { target ->
                     val id = profileId
                     scope.launch {
                         profiles.saveProfileWorkers(id, target)
@@ -207,12 +206,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
     }
 
-    maxServer?.let { server ->
-        MaxOwnerDialog(server, existingId = "max-${profileId.take(48)}", onSaved = { account ->
-            val profile = requireNotNull(profiles.getProfileOnce(profileId))
-            bindOwnedMaxProfile(context, server, profile, endpoint, account)
-            revision++
-        }, onClose = { maxServer = null })
+    if (showMaxAuth) {
+        MaxOwnerDialog(onSaved = { revision++ }, onClose = { showMaxAuth = false })
     }
 
 }
@@ -223,8 +218,8 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
     var power by remember(workers, limit) { mutableFloatStateOf(workers.coerceIn(1, limit).toFloat()) }
     val rounded by remember { derivedStateOf { power.roundToInt() } }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Мощность", style = MaterialTheme.typography.titleMedium)
-        Text(rounded.toString(), fontWeight = FontWeight.Bold)
+        Text("Воркеры", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(rounded.toString(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
     }
     val colors = MaterialTheme.colorScheme
     val fill = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)

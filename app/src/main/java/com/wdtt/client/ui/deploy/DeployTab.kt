@@ -60,6 +60,7 @@ private data class DeployResult(
     val success: Boolean,
     val adminApiToken: String = "",
     val adminCertPin: String = "",
+    val message: String = "",
 )
 
 private fun generateAdminApiToken(): String {
@@ -103,15 +104,7 @@ internal fun MultiDeployStatusRow(name: String, outcome: DeployOutcome, showLive
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (outcome is DeployOutcome.Failed) {
-                Text(
-                    outcome.message,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else if (outcome is DeployOutcome.InProgress && showLiveProgress) {
+            if (outcome is DeployOutcome.InProgress && showLiveProgress) {
                 val progress by DeployManager.deployProgress.collectAsStateWithLifecycle()
                 Text(
                     "${(progress * 100).toInt()}%",
@@ -119,6 +112,9 @@ internal fun MultiDeployStatusRow(name: String, outcome: DeployOutcome, showLive
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (outcome is DeployOutcome.Failed) {
+            Text(outcome.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         if (outcome is DeployOutcome.InProgress && showLiveProgress) {
             val progress by DeployManager.deployProgress.collectAsStateWithLifecycle()
@@ -193,47 +189,14 @@ internal fun MultiDeployConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 8.dp
-        ) {
-            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Деплой на несколько серверов", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    "Установка будет выполнена по очереди на:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    servers.forEach { server ->
-                        Text(
-                            "• ${server.name.ifBlank { server.ip }} (${server.ip})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(16.dp)) {
-                        Text("Отмена")
-                    }
-                    Button(
-                        onClick = onConfirm,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
-                    ) {
-                        Icon(Icons.Default.CloudUpload, null, Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Начать")
-                    }
-                }
+    MrttDialog(onDismissRequest = onDismiss, title = { Text("Установка на серверы") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (server in servers) {
+                Text(server.name.takeIf { it.isNotBlank() && it != server.ip }?.let { "$it · ${server.ip}" } ?: server.ip)
             }
         }
-    }
+    }, confirmButton = { Button(onClick = onConfirm) { Text("Установить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }
 
 // ==================== SSH ====================
@@ -353,11 +316,32 @@ private class SSHClient(private val session: Session, private val pass: String) 
             sftp.connect(15000)
             sftp.put(localFile.absolutePath, remotePath)
         } catch (e: Exception) {
-            DeployManager.writeError("SFTP upload error: ${e.message} | file: ${localFile.name}")
-            throw e
+            if (e !is com.jcraft.jsch.JSchException && e !is com.jcraft.jsch.SftpException) throw e
+            if (!session.isConnected) throw e
+            sftp?.disconnect()
+            sftp = null
+            uploadViaExec(localFile, remotePath)
         } finally {
             try { sftp?.disconnect() } catch (_: Exception) {}
         }
+    }
+
+    private fun uploadViaExec(localFile: File, remotePath: String) {
+        val channel = session.openChannel("exec") as ChannelExec
+        try {
+            localFile.inputStream().use { input ->
+                val target = shellQuote(remotePath)
+                channel.setCommand("umask 077; cat > $target && test \"\$(wc -c < $target)\" -eq ${localFile.length()}")
+                channel.setInputStream(input, true)
+                channel.connect(15_000)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 180_000
+                while (!channel.isClosed) {
+                    check(android.os.SystemClock.elapsedRealtime() < deadline) { "Истекло время передачи файла по SSH" }
+                    Thread.sleep(50)
+                }
+                check(channel.exitStatus == 0) { "VPS не принял файл по SSH" }
+            }
+        } finally { channel.disconnect() }
     }
 }
 
@@ -517,14 +501,14 @@ private suspend fun performDeploy(
         } catch (e: Exception) {
             DeployManager.writeError("Assets extraction failed: ${e.message}")
             status = "Ошибка: файлы не найдены в assets"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         }
         if (isUnsafeLegacyServerAsset(serverFile)) {
             scriptFile.delete()
             serverFile.delete()
             DeployManager.writeError("Unsafe legacy server asset: найдено wg0 или /etc/wireguard. Нужна пересборка server под wdtt0 и /etc/wdtt.")
             status = "Нужна пересборка server asset"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         }
 
         onProgress(0.06f, "Загрузка на сервер...")
@@ -557,25 +541,27 @@ private suspend fun performDeploy(
         } else if (output.contains("CreateTUN") && output.contains("operation not permitted")) {
             DeployManager.writeError("Server cannot create TUN: operation not permitted")
             status = "Сервер не смог создать TUN-интерфейс"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         } else if (output.contains("error:")) {
             DeployManager.writeError("Deploy script output contains error")
             status = "Ошибка выполнения скрипта (см. errors.log)"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         } else if (certPin.isBlank()) {
             DeployManager.writeError("Admin TLS pin not found in deploy output")
             status = "Ошибка настройки защищённой админ-панели"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         } else {
             DeployManager.writeError("WDTT service did not become active")
             status = "Сервис WDTT не запустился"
-            return@withContext DeployResult(false)
+            return@withContext DeployResult(false, message = status)
         }
 
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         DeployManager.writeError("Deploy critical: ${e.message}\n${e.stackTraceToString().take(500)}")
         status = "Ошибка: ${e.message?.take(100)}"
-        return@withContext DeployResult(false)
+        return@withContext DeployResult(false, message = status)
     } finally {
         staging.deleteRecursively()
         val connected = session
@@ -659,7 +645,7 @@ internal suspend fun performMultiDeploy(
                     )
                 )
             }
-            onServerFinished(server.id, if (result.success) DeployOutcome.Success else DeployOutcome.Failed("Ошибка деплоя"))
+            onServerFinished(server.id, if (result.success) DeployOutcome.Success else DeployOutcome.Failed(result.message))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

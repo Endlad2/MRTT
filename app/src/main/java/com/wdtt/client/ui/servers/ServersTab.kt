@@ -511,15 +511,10 @@ private fun ServerListScreen(
     var multiSelectMode by rememberSaveable { mutableStateOf(false) }
     var selectedForDeploy by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     var showMultiDeployConfirm by remember { mutableStateOf(false) }
-    var multiDeployResults by remember { mutableStateOf<Map<String, DeployOutcome>>(emptyMap()) }
-    var isMultiDeploying by remember { mutableStateOf(false) }
-    var activeDeployingServerId by remember { mutableStateOf<String?>(null) }
-    var multiDeployJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun exitMultiSelect() {
         multiSelectMode = false
         selectedForDeploy = emptySet()
-        multiDeployResults = emptyMap()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -641,56 +636,12 @@ private fun ServerListScreen(
             onDismiss = { showMultiDeployConfirm = false },
             onConfirm = {
                 showMultiDeployConfirm = false
-                val appContext = context.applicationContext
-                multiDeployResults = targets.associate { it.id to DeployOutcome.InProgress }
-                multiDeployJob = scope.launch {
-                    isMultiDeploying = true
-                    // DEPLOY_START/DEPLOY_STOP держат foreground-сервис и wake
-                    // lock живыми на время деплоя — рассчитаны на ОДИН SSH-сеанс.
-                    // Раньше они дёргались на каждый сервер внутри цикла, из-за
-                    // чего DEPLOY_STOP после первого сервера гасил foreground-
-                    // защиту (stopTunnel(), если туннель не запущен) ещё до
-                    // того, как второй сервер начинал разворачиваться — систему
-                    // успевало подморозить процесс между серверами, и второй
-                    // деплой либо не стартовал, либо тихо обрывался. Теперь
-                    // держим сервис живым один раз на ВЕСЬ мультидеплой.
-                    val startIntent = Intent(appContext, com.wdtt.client.TunnelService::class.java).apply { action = "DEPLOY_START" }
-                    if (Build.VERSION.SDK_INT >= 26) appContext.startForegroundService(startIntent) else appContext.startService(startIntent)
-                    try {
-                        performMultiDeploy(
-                            context = appContext,
-                            servers = targets,
-                            onServerStarted = { id ->
-                                activeDeployingServerId = id
-                                multiDeployResults = multiDeployResults + (id to DeployOutcome.InProgress)
-                            },
-                            onServerFinished = { id, outcome ->
-                                multiDeployResults = multiDeployResults + (id to outcome)
-                            },
-                        )
-                    } finally {
-                        isMultiDeploying = false
-                        activeDeployingServerId = null
-                        multiDeployJob = null
-                        try {
-                            appContext.startService(Intent(appContext, com.wdtt.client.TunnelService::class.java).apply { action = "DEPLOY_STOP" })
-                        } catch (_: Exception) {}
-                        exitMultiSelect()
-                    }
-                }
+                if (DeploymentQueue.start(context, targets)) exitMultiSelect()
+                else android.widget.Toast.makeText(context, "Установка уже выполняется", android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }
 
-    if (isMultiDeploying) {
-        val targets = servers.filter { selectedForDeploy.contains(it.id) }
-        MultiDeployBlockingDialog(
-            servers = targets,
-            results = multiDeployResults,
-            activeServerId = activeDeployingServerId,
-            onCancel = { multiDeployJob?.cancel() },
-        )
-    }
 
 }
 
@@ -705,7 +656,6 @@ private fun AddServerButton(onClick: () -> Unit) {
         }
     }
 }
-
 @Composable
 private fun ServerCard(
     server: ManagedServer,
@@ -748,65 +698,6 @@ private fun ServerCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MultiDeployBlockingDialog(
-    servers: List<ManagedServer>,
-    results: Map<String, DeployOutcome>,
-    activeServerId: String?,
-    onCancel: () -> Unit,
-) {
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = {},
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    "Установка на серверы",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    "Не закрывайте приложение, пока идёт установка",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    servers.forEach { server ->
-                        val outcome = results[server.id] ?: DeployOutcome.InProgress
-                        MultiDeployStatusRow(
-                            name = server.name.ifBlank { server.ip },
-                            outcome = outcome,
-                            showLiveProgress = server.id == activeServerId,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(20.dp))
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text("Отменить", fontWeight = FontWeight.SemiBold)
-                }
             }
         }
     }

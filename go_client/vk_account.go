@@ -47,6 +47,7 @@ func init() {
 
 // TurnCredsResultChan receives TURN credentials from Android stdin handler.
 var TurnCredsResultChan = make(chan turnCredsPayload, 1)
+var turnCredsRequestSlot = make(chan struct{}, 1)
 
 func setVkAuthMode(mode string) string {
 	mode = strings.ToLower(strings.TrimSpace(mode))
@@ -177,16 +178,22 @@ func handleTurnCredsStdinLine(line string) {
 		log.Printf("[VK Auth] TURN_CREDS rejected: empty fields for link %s", link)
 		return
 	}
-		injectTurnCreds(link, payload.User, payload.Pass, payload.URLs)
-		normalized := turnURLsToAddresses(payload.URLs)
-		payload.URLs = cloneStringSlice(normalized)
-		drainTurnCredsResult()
-		TurnCredsResultChan <- payload
+	injectTurnCreds(link, payload.User, payload.Pass, payload.URLs)
+	normalized := turnURLsToAddresses(payload.URLs)
+	payload.URLs = cloneStringSlice(normalized)
+	drainTurnCredsResult()
+	TurnCredsResultChan <- payload
 	log.Printf("[VK Auth] Account TURN creds received for link %s (urls=%d)", link, len(payload.URLs))
 }
 
 func requestAccountTurnCreds(ctx context.Context, link string, streamID int) (string, string, []string, error) {
 	link = strings.TrimSpace(link)
+	select {
+	case turnCredsRequestSlot <- struct{}{}:
+		defer func() { <-turnCredsRequestSlot }()
+	case <-ctx.Done():
+		return "", "", nil, ctx.Err()
+	}
 	if u, p, urls, ok := getInjectedTurnCreds(link); ok {
 		return u, p, urls, nil
 	}
