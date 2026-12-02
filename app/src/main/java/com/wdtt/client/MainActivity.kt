@@ -67,7 +67,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import com.wdtt.client.ui.AppUpdateDialog
-import com.wdtt.client.ui.ProfilesTab
+import com.wdtt.client.ui.MrttProfiles
 import com.wdtt.client.ui.LogsTab
 import com.wdtt.client.ui.SettingsTab
 import com.wdtt.client.ui.MrttQuickSettings
@@ -481,14 +481,14 @@ fun MainScreen(
                         )
                         5 -> SettingsTab(onOpenProfiles = { selectedTab = 2 })
                         1 -> ServersTab()
-                        2 -> ProfilesTab(
-                            onProfileApplied = { selectedTab = 5 },
-                            importFileUri = MainActivity.pendingFileUri.value,
-                            onImportHandled = { MainActivity.pendingFileUri.value = null },
-                            requestCreateProfile = requestCreateProfile,
-                            onCreateProfileHandled = { requestCreateProfile = false },
-                            importQrText = pendingProfileLink ?: pendingQrText,
-                            onQrHandled = {
+                        2 -> MrttProfiles(
+                            onOpened = { selectedTab = 5 },
+                            file = MainActivity.pendingFileUri.value,
+                            onFileHandled = { MainActivity.pendingFileUri.value = null },
+                            requestImport = requestCreateProfile,
+                            onImportHandled = { requestCreateProfile = false },
+                            link = pendingProfileLink ?: pendingQrText,
+                            onLinkHandled = {
                                 if (pendingProfileLink != null) MainActivity.pendingProfileLink.value = null
                                 else pendingQrText = null
                             },

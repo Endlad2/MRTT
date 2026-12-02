@@ -1,0 +1,139 @@
+"""Exercise the released v1.0 APK and the candidate on the same Android display."""
+
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+
+def adb(*args):
+    return subprocess.check_output(("adb", *args), timeout=70)
+
+
+baseline, candidate, directory = sys.argv[1:]
+output = Path(directory)
+output.mkdir(parents=True, exist_ok=True)
+
+
+def nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/mrtt-ui.xml")
+    return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/mrtt-ui.xml")).iter("node"))
+
+
+def find(*labels):
+    for _ in range(6):
+        for node in nodes():
+            if node.get("text") in labels or node.get("content-desc") in labels:
+                return node
+        time.sleep(0.35)
+    raise AssertionError(f"missing UI element: {labels}")
+
+
+def tap_node(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+    assert x2 > x1 and y2 > y1, node.attrib
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def tap(*labels):
+    tap_node(find(*labels))
+
+
+def capture(version, name):
+    nodes()
+    (output / f"{version}-{name}.xml").write_bytes(adb("exec-out", "cat", "/sdcard/mrtt-ui.xml"))
+    (output / f"{version}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
+def launch(apk, package):
+    adb("install", "-g", apk)
+    adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
+    for _ in range(4):
+        page = nodes()
+        if any(node.get("text") == "Профили" for node in page):
+            return
+        close = next((node for node in page if node.get("text") in ("Нет", "Не сейчас", "Отмена", "Понятно", "Закрыть")), None)
+        if close is not None:
+            tap_node(close)
+        else:
+            time.sleep(1)
+
+
+def exercise(version, apk, package):
+    launch(apk, package)
+    tap("Профили")
+    find("Добавить конфиг или подписку")
+    capture(version, "profiles")
+    tap("Добавить конфиг или подписку")
+    find("Добавить профиль")
+    capture(version, "profile-import")
+    tap("Отмена")
+    tap("Серверы")
+    find("Серверов пока нет")
+    capture(version, "servers")
+    tap("Добавить сервер")
+    find("Новый сервер")
+    capture(version, "server-form")
+    if version == "dev":
+        tap("Дополнительные параметры")
+        find("Отмена")
+        find("Сохранить")
+        capture(version, "server-form-expanded")
+    tap("Отмена")
+    tap("Транспорт")
+    capture(version, "transport")
+    if version == "dev":
+        tap("Серверная привязка")
+        find("Сначала выберите профиль со ссылкой MRTT.")
+        find("Свой аккаунт")
+        capture(version, "binding-no-profile")
+
+    tabs = [find(tab) for tab in ("Профили", "Серверы", "Транспорт", "Логи")]
+    adb("shell", "dumpsys", "gfxinfo", package, "reset")
+    for _ in range(5):
+        for tab in tabs:
+            tap_node(tab)
+    frames = adb("shell", "dumpsys", "gfxinfo", package)
+    (output / f"{version}-frames.txt").write_bytes(frames)
+    assert re.search(rb"Total frames rendered:\s*[1-9]", frames), f"{version}: no frame data"
+    adb("shell", "am", "force-stop", package)
+
+
+adb("shell", "wm", "size", "1080x2160")
+adb("shell", "wm", "density", "420")
+adb("shell", "cmd", "uimode", "night", "yes")
+adb("shell", "settings", "put", "system", "font_scale", "1.0")
+
+errors = []
+for version, apk, package in (("v1.0", baseline, "app.mrtt"), ("dev", candidate, "app.mrtt.preview")):
+    try:
+        exercise(version, apk, package)
+    except Exception as error:
+        errors.append(f"{version}: {error}")
+        try:
+            capture(version, "failure")
+        except Exception:
+            pass
+
+report = []
+for version in ("v1.0", "dev"):
+    frame_file = output / f"{version}-frames.txt"
+    if frame_file.exists():
+        metrics = re.findall(r"^(?:Total frames rendered|Janky frames|95th percentile):.*$", frame_file.read_text(), re.M)
+        report.append(f"{version}: {'; '.join(metrics)}")
+for screen in ("profiles", "profile-import", "servers", "server-form", "transport"):
+    before = output / f"v1.0-{screen}.png"
+    after = output / f"dev-{screen}.png"
+    if before.exists() and after.exists():
+        diff = ImageChops.difference(Image.open(before).convert("RGB"), Image.open(after).convert("RGB"))
+        diff.save(output / f"diff-{screen}.png")
+        changed = sum(pixel != (0, 0, 0) for pixel in diff.getdata())
+        report.append(f"{screen}: {changed / (diff.width * diff.height):.2%} different pixels (including new controls and version labels)")
+
+(output / "summary.txt").write_text("\n".join(report + errors) + "\n", encoding="utf-8")
+print("\n".join(report + errors))
+sys.exit(bool(errors))

@@ -9,6 +9,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -22,9 +23,10 @@ internal fun MrttDialog(
     dismissButton: @Composable () -> Unit = {},
 ) {
     val theme = MaterialTheme.colorScheme
+    val maxHeight = (LocalConfiguration.current.screenHeightDp - 40).coerceAtLeast(160).dp
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(.92f),
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(.92f).heightIn(max = maxHeight),
             shape = MaterialTheme.shapes.extraLarge,
             color = theme.surfaceContainer,
             contentColor = theme.onSurface,
@@ -32,7 +34,7 @@ internal fun MrttDialog(
         ) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProvideTextStyle(MaterialTheme.typography.titleMedium) { title() }
-                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {

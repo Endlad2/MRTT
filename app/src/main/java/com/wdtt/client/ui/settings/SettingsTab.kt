@@ -100,7 +100,7 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         label = { Text(label, fontWeight = if (provider == id) FontWeight.Bold else FontWeight.Medium) },
                         onClick = {
-                            if (!ready) onOpenProfiles()
+                            if (!ready) message = "Сначала выберите профиль со ссылкой MRTT."
                             else if (provider != id) scope.launch {
                                 val changed = withContext(Dispatchers.IO) {
                                     runCatching { TurnBindings(context).select(profileId, endpoint, id) }.getOrDefault(false)
@@ -120,7 +120,9 @@ internal fun SettingsTab(onOpenProfiles: () -> Unit) {
                 selected = if (binding == null) "own" else "server",
                 enabled = enabled && bindingResult != null,
                 onSelect = { source ->
-                    if (!ready) onOpenProfiles() else scope.launch {
+                    if (!ready) {
+                        message = "Сначала выберите профиль со ссылкой MRTT."
+                    } else scope.launch {
                         val changed = withContext(Dispatchers.IO) {
                             runCatching { TurnBindings(context).selectSource(profileId, endpoint, source == "server") }.getOrDefault(false)
                         }
