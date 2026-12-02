@@ -54,6 +54,13 @@ object SubscriptionImport {
     fun parsePayload(rawText: String): ParsedRemoteSubscription? {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith(LegacyMrttLink.SUBSCRIPTION_SCHEME, ignoreCase = true)) {
+            return LegacyMrttLink.importSubscription(trimmed)
+        }
+        if (trimmed.startsWith(LegacyMrttLink.SCHEME, ignoreCase = true)) {
+            val profile = LegacyMrttLink.importProfile(trimmed) ?: return null
+            return ParsedRemoteSubscription(profiles = listOf(profile), subscriptionName = profile.name)
+        }
 
         var jsonStr = trimmed
         if (!trimmed.startsWith("[") && !trimmed.startsWith("{") && !trimmed.startsWith("qwdtt:")) {
@@ -135,6 +142,11 @@ object SubscriptionImport {
     private fun parseProfileArray(array: JSONArray, fallbackGroupName: String?): List<ConnectionProfile> {
         val list = mutableListOf<ConnectionProfile>()
         for (i in 0 until array.length()) {
+            val link = array.opt(i) as? String
+            if (link != null) {
+                LegacyMrttLink.importProfile(link)?.let(list::add)
+                continue
+            }
             val jsonObj = array.optJSONObject(i) ?: continue
             parseProfileObject(jsonObj)?.let { list.add(it) }
         }

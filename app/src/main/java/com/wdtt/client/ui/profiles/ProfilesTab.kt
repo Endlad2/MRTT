@@ -371,6 +371,9 @@ fun ProfilesTab(
             parsed.profiles.size == 1 -> scannedProfile = parsed.profiles.first()
             else -> scannedMultipleProfiles = parsed
         }
+        if (parsed != null && text.trim().startsWith("mrtt://", ignoreCase = true)) {
+            Toast.makeText(context, "Профиль MRTT 1.0 импортирован. Для подключения нужно обновить сервер.", Toast.LENGTH_LONG).show()
+        }
         onQrHandled()
     }
     var showFormatsInfoDialog by rememberSaveable { mutableStateOf(false) }

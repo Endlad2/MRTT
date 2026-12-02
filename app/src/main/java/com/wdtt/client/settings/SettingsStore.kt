@@ -322,6 +322,7 @@ class SettingsStore(context: Context) {
                             store.migrateSecretsToKeystore()
                             store.migrateLegacyWhitelistMode()
                             store.runVersionMigrations()
+                            store.migrateMrttProfiles()
                         } finally {
                             if (!migrationReady.isCompleted) {
                                 migrationReady.complete(Unit)
@@ -439,6 +440,34 @@ class SettingsStore(context: Context) {
     val themePalette: Flow<String> = dataStore.data.map { it[THEME_PALETTE] ?: "mrtt" }
 
     val currentProfileId: Flow<String> = dataStore.data.map { it[CURRENT_PROFILE_ID] ?: "" }
+
+    private suspend fun migrateMrttProfiles() {
+        val migratedKey = booleanPreferencesKey("mrtt_go_profiles_migrated")
+        val snapshot = dataStore.data.first()
+        if (snapshot[migratedKey] == true) return
+        val legacy = snapshot[stringPreferencesKey("connection_profiles")] ?: return
+        val array = runCatching { org.json.JSONArray(legacy) }.getOrNull() ?: return
+        val oldActive = snapshot[stringPreferencesKey("active_connection_profile")]
+        val profiles = ProfilesStore(appContext)
+        val existing = profiles.profiles.first().map { it.id }.toMutableSet()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val link = item.optString("link")
+            val imported = LegacyMrttLink.importProfile(link) ?: continue
+            val id = item.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
+                ?: java.util.UUID.nameUUIDFromBytes(link.toByteArray(Charsets.UTF_8)).toString()
+            if (id in existing) continue
+            val group = item.optString("group").takeIf(String::isNotBlank)?.let {
+                profiles.resolveGroupIdForImport(it)
+            }.orEmpty()
+            profiles.saveProfile(imported.copy(id = id, name = item.optString("name").ifBlank { imported.name }, groupId = group))
+            existing.add(id)
+        }
+        if (oldActive != null && oldActive in existing && currentProfileId.first().isBlank()) {
+            profiles.applyProfile(appContext, oldActive)
+        }
+        dataStore.edit { it[migratedKey] = true }
+    }
     val currentProfileName: Flow<String> = dataStore.data.map { it[CURRENT_PROFILE_NAME] ?: "" }
 
     val updateLastCheckAt: Flow<Long> = dataStore.data.map { it[UPDATE_LAST_CHECK_AT] ?: 0L }

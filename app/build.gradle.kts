@@ -7,6 +7,7 @@ plugins {
 }
 
 android {
+    val legacyUpgrade = providers.gradleProperty("mrttLegacyUpgrade").orNull == "true"
     val targetAbis = providers.gradleProperty("targetAbis")
         .orNull
         ?.split(',')
@@ -19,10 +20,10 @@ android {
     compileSdk = 35
     
     defaultConfig {
-        applicationId = "app.mrtt.preview"
+        applicationId = if (legacyUpgrade) "app.mrtt" else "app.mrtt.preview"
         minSdk = 28
         targetSdk = 35
-        versionCode = 43
+        versionCode = if (legacyUpgrade) 245 else 43
         versionName = "1.0-rewrite-preview"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -45,6 +46,11 @@ android {
     val localPropertiesFile = rootProject.file("local.properties")
     if (localPropertiesFile.exists()) {
         localProperties.load(localPropertiesFile.inputStream())
+    }
+    if (legacyUpgrade) {
+        require(listOf("KEYSTORE_FILE", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all {
+            !localProperties.getProperty(it).isNullOrBlank()
+        }) { "An in-place MRTT upgrade requires the original release signing configuration." }
     }
 
     signingConfigs {
@@ -74,6 +80,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            if (legacyUpgrade) applicationIdSuffix = ".migration-test"
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -92,6 +101,7 @@ android {
                 signingConfig = signingConfigs.getByName("release")
                 println("✅ Signing config applied: ${resolvedFile.absolutePath}")
             } else {
+                check(!legacyUpgrade) { "Original MRTT release keystore was not found." }
                 println("⚠️ WARNING: Keystore not found, using debug signing")
                 println("   Looked for: ${resolvedFile?.absolutePath ?: keyFile}")
             }
@@ -163,6 +173,7 @@ tasks.named("preBuild").configure {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")

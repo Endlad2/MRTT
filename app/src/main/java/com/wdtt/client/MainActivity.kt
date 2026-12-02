@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
         // URI файла .qwdtt, ожидающего импорта
         val pendingFileUri = mutableStateOf<Uri?>(null)
+        val pendingProfileLink = mutableStateOf<String?>(null)
 
     }
 
@@ -150,7 +151,11 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 val uri = intent.data
                 if (uri != null) {
-                    pendingFileUri.value = uri
+                    if (uri.scheme in setOf("mrtt", "mrttsub")) {
+                        pendingProfileLink.value = uri.toString()
+                    } else {
+                        pendingFileUri.value = uri
+                    }
                 }
             }
         }
@@ -335,8 +340,9 @@ fun MainScreen(
     }
 
     val pendingFileUri = MainActivity.pendingFileUri.value
-    LaunchedEffect(pendingFileUri) {
-        if (pendingFileUri != null) {
+    val pendingProfileLink = MainActivity.pendingProfileLink.value
+    LaunchedEffect(pendingFileUri, pendingProfileLink) {
+        if (pendingFileUri != null || pendingProfileLink != null) {
             selectedTab = 2
         }
     }
@@ -407,7 +413,7 @@ fun MainScreen(
     }
 
     LaunchedEffect(updateCheckIntervalHours, includeBetaUpdates) {
-        if (BuildConfig.APPLICATION_ID == "app.mrtt.preview" || updateCheckIntervalHours == UPDATE_CHECK_NEVER) {
+        if (BuildConfig.APPLICATION_ID.startsWith("app.mrtt") || updateCheckIntervalHours == UPDATE_CHECK_NEVER) {
             return@LaunchedEffect
         }
 
@@ -578,8 +584,11 @@ fun MainScreen(
                             onImportHandled = { MainActivity.pendingFileUri.value = null },
                             requestCreateProfile = requestCreateProfile,
                             onCreateProfileHandled = { requestCreateProfile = false },
-                            importQrText = pendingQrText,
-                            onQrHandled = { pendingQrText = null },
+                            importQrText = pendingProfileLink ?: pendingQrText,
+                            onQrHandled = {
+                                if (pendingProfileLink != null) MainActivity.pendingProfileLink.value = null
+                                else pendingQrText = null
+                            },
                         )
                         3 -> ExceptionsTab()
                         4 -> LogsTab()

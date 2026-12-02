@@ -160,7 +160,36 @@ install_prerequisites() {
 
 require_runtime_tools() {
     command -v ip >/dev/null 2>&1 || die "Команда ip не найдена. Установите iproute2/iproute."
+    command -v ss >/dev/null 2>&1 || die "Команда ss не найдена. Установите iproute2/iproute."
     command -v systemctl >/dev/null 2>&1 || die "systemctl не найден. Нужен VPS с systemd."
+}
+
+check_install_inputs() {
+    [ -s "$UPLOAD_DIR/wdtt-server" ] || die "Серверный бинарник не загружен. Повторите установку из нового приложения."
+    [ -s "$UPLOAD_DIR/wdtt-admin.token" ] || die "Токен панели не загружен."
+    [ -s "$UPLOAD_DIR/wdtt-main.password" ] || die "Пароль владельца не загружен."
+    local old_pid
+    old_pid=$(systemctl show --property=MainPID --value wdtt.service 2>/dev/null || true)
+    if systemctl is-active --quiet mrtt.service; then
+        log_warn "На VPS запущен MRTT 1.0. Новое ядро требует отдельной установки. Старый сервис не будет остановлен автоматически."
+    fi
+    check_listener udp "$DTLS_PORT" "$old_pid"
+    check_listener tcp "$DTLS_PORT" "$old_pid"
+    check_listener udp "$WG_PORT" "$old_pid"
+    check_listener tcp "$ADMIN_PORT" "$old_pid"
+    [ -z "$DIRECT_PORT" ] || check_listener udp "$DIRECT_PORT" "$old_pid"
+    [ -z "$RAW_PORT" ] || check_listener udp "$RAW_PORT" "$old_pid"
+}
+
+check_listener() {
+    local protocol="$1" port="$2" allowed_pid="$3" listeners line
+    listeners=$(ss -H -lnp "--$protocol" "sport = :$port") || die "Не удалось проверить порт $port/$protocol"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if [ -z "$allowed_pid" ] || [ "$allowed_pid" = 0 ] || [[ "$line" != *"pid=$allowed_pid,"* ]]; then
+            die "Порт $port/$protocol уже занят. Выберите другой порт или остановите старый сервис после резервного копирования."
+        fi
+    done <<< "$listeners"
 }
 
 # ─── Автоопределение WAN-интерфейса ──────────────────────────────────────────
@@ -580,7 +609,7 @@ start_wdtt() {
         return 0
     fi
 
-    systemctl restart wdtt
+    systemctl restart wdtt || die "Не удалось запустить wdtt.service"
 
     sleep 2
     local status
@@ -679,6 +708,11 @@ main() {
     [ -n "$RAW_PORT" ] && validate_port "WDTT_RAW_PORT" "$RAW_PORT"
     validate_admin_id
     validate_dns_servers
+    if [[ "$action" != status && "$action" != --status && "$action" != -s &&
+          "$action" != uninstall && "$action" != --uninstall && "$action" != -u ]]; then
+        require_runtime_tools
+        check_install_inputs
+    fi
 
     mkdir -p "$(dirname "$LOG_FILE")"
     echo "=== WDTT Installer v${SCRIPT_VERSION} — $(date) ===" >> "$LOG_FILE"
