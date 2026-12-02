@@ -21,8 +21,8 @@ import (
 
 const (
 	maxWebOrigin  = "https://web.max.ru"
-	maxWebSocket  = "wss://ws-api.oneme.ru/websocket"
-	maxWebMirror  = "wss://ws-api.max.ru/websocket"
+	maxWebSocket  = "wss://api.oneme.ru/websocket"
+	maxWebMirror  = "wss://ws-api.oneme.ru/websocket"
 	maxAppAddress = "api.oneme.ru:443"
 	maxFrameLimit = 4 << 20
 	maxDecoded    = 8 << 20
