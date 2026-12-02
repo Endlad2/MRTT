@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set -euo pipefail
+
+if [[ $# != 5 || ! $2 =~ ^[a-zA-Z0-9_-]{1,15}$ || ! $3 =~ ^[a-zA-Z0-9_-]{1,15}$ ||
+      $2 = "$3" || ! $4 =~ ^[1-9][0-9]{0,8}$ || ! $5 =~ ^[1-9][0-9]{0,4}$ ]] ||
+   (( $4 <= 255 || $5 >= 32765 )); then
+    echo "Usage: $0 {up|down|remove} MRTT_TUN EXIT_WG ROUTE_TABLE RULE_PRIORITY" >&2
+    exit 2
+fi
+
+action=$1 ingress=$2 egress=$3 table=$4 priority=$5
+
+# Fail closed if the exit vanishes. The rule and its blackhole survive
+# wg-quick down; only the explicit remove action restores normal forwarding.
+case "$action" in
+    up)
+        [[ $(wg show "$egress" allowed-ips) =~ [[:space:]]0\.0\.0\.0/0([[:space:],]|$) ]] || {
+            echo "The exit WireGuard peer must have AllowedIPs = 0.0.0.0/0" >&2
+            exit 1
+        }
+        existing=$(ip -4 rule show pref "$priority")
+        expected="${priority}: iif $ingress lookup $table"
+        # If the ingress is absent, iproute2 displays the rule as detached.
+        existing=${existing// \[detached\]/}
+        if [[ -n $existing && $(xargs <<< "$existing") != "$expected" &&
+              $(xargs <<< "$existing") != "${priority}: from all iif $ingress lookup $table" ]]; then
+            echo "Routing priority $priority is already in use" >&2
+            exit 1
+        fi
+        ip -4 route replace blackhole default metric 32767 table "$table"
+        if [[ -z $existing ]]; then
+            ip -4 rule add pref "$priority" iif "$ingress" table "$table"
+        fi
+        ip -4 route replace default dev "$egress" metric 10 table "$table"
+        ;;
+    down)
+        ip -4 route del default dev "$egress" metric 10 table "$table" 2>/dev/null || true
+        ;;
+    remove)
+        ip -4 rule del pref "$priority" iif "$ingress" table "$table" 2>/dev/null || true
+        ip -4 route del default dev "$egress" metric 10 table "$table" 2>/dev/null || true
+        ip -4 route del blackhole default metric 32767 table "$table" 2>/dev/null || true
+        ;;
+    *)
+        echo "Unknown action: $action" >&2
+        exit 2
+        ;;
+esac

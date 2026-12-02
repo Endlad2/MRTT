@@ -48,8 +48,8 @@ func TestDesiredReloadKeepsLocalBindingsAndRejectsUnsupportedRouting(t *testing.
 }
 
 func TestDesiredAppRoutingInheritsAndOverrides(t *testing.T) {
-	passwords, err := parseDesiredPasswords([]byte(`{
-		"app_routing":{"apps_mode":"only","packages":["com.example.one"]},
+	passwords, global, err := parseDesiredPasswords([]byte(`{
+		"app_routing":{"apps_mode":"only","packages":["com.example.one"],"ips":["192.0.2.1-192.0.2.5"],"domains_mode":"tunnel","domains":["vpn.example"]},
 		"passwords":[
 			{"password":"inherited"},
 			{"password":"override","app_routing":{"apps_mode":"except","packages":["com.example.two"]}},
@@ -59,7 +59,9 @@ func TestDesiredAppRoutingInheritsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if passwords["inherited"].AppRouting.Mode != "only" || passwords["override"].AppRouting.Mode != "except" ||
+	if global != passwords["inherited"].AppRouting || global.Mode != "only" ||
+		global.DomainsMode != "tunnel" || len(global.IPs) != 1 ||
+		passwords["override"].AppRouting.Mode != "except" ||
 		passwords["cleared"].AppRouting != nil {
 		t.Fatal("unexpected App routing precedence")
 	}

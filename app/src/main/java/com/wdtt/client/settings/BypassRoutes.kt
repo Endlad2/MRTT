@@ -270,6 +270,53 @@ object BypassRoutes {
         )
     }
 
+    internal suspend fun panelAllowedIps(routing: org.json.JSONObject, context: Context): String? =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            fun values(key: String): List<String> {
+                val items = routing.optJSONArray(key) ?: return emptyList()
+                return (0 until items.length()).map(items::getString)
+            }
+            val domains = values("domains")
+            val ips = values("ips")
+            if (domains.isEmpty() && ips.isEmpty()) return@withContext null
+            val dns = SettingsStore(context).resolveGoDnsArg()
+            val domainCidrs = domains.flatMap { host ->
+                resolveHosts(dns, listOf(host)).also {
+                    check(it.isNotEmpty()) { "App routing: не удалось разрешить домен $host" }
+                }
+            }
+            val ipCidrs = ips.flatMap { rule ->
+                if ('-' in rule) {
+                    val start = requireNotNull(parseIpv4(rule.substringBefore('-')))
+                    val end = requireNotNull(parseIpv4(rule.substringAfter('-')))
+                    require(start <= end)
+                    rangeToCidrs(start, end)
+                } else {
+                    listOf(requireNotNull(parseCidr(rule)))
+                }
+            }
+            val include = mutableListOf<Ipv4Cidr>()
+            val exclude = mutableListOf<Ipv4Cidr>()
+            val domainsOnly = routing.optString("domains_mode") == "tunnel"
+            val ipsOnly = routing.optString("ips_mode") == "tunnel"
+            (if (domainsOnly) include else exclude).addAll(domainCidrs)
+            (if (ipsOnly) include else exclude).addAll(ipCidrs)
+            val allowed = if (domainsOnly || ipsOnly) {
+                var routes = mergeCidrs(include)
+                for (hole in exclude.distinct()) {
+                    routes = routes.flatMap { it.subtract(hole) }
+                    require(routes.size <= MAX_ALLOWED_PREFIXES) { "App routing: слишком много маршрутов" }
+                }
+                routes
+            } else {
+                complementCidrs(exclude)
+            }
+            check(allowed.isNotEmpty() && allowed.size <= MAX_ALLOWED_PREFIXES) {
+                "App routing: нет допустимых маршрутов или превышен лимит"
+            }
+            allowed.joinToString(", ")
+        }
+
     private fun parseRule(rule: String): List<Ipv4Cidr>? {
         parseCidr(rule)?.let { return listOf(it) }
         parseIpWildcard(rule)?.let { return listOf(it) }

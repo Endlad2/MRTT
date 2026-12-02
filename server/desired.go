@@ -18,7 +18,7 @@ type desiredFile struct {
 	last *[sha256.Size]byte
 }
 
-func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, error) {
+func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, *appRouting, error) {
 	type row struct {
 		Password      string          `json:"password"`
 		Name          string          `json:"name"`
@@ -32,32 +32,32 @@ func parseDesiredPasswords(data []byte) (map[string]*PasswordEntry, error) {
 		Routing   json.RawMessage `json:"app_routing"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil || body.Passwords == nil {
-		return nil, errors.New("ожидается JSON с массивом passwords")
+		return nil, nil, errors.New("ожидается JSON с массивом passwords")
 	}
 	globalRule, err := appRoutingOptions(body.Routing, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	passwords := make(map[string]*PasswordEntry, len(body.Passwords))
 	for i, row := range body.Passwords {
 		rule, err := appRoutingOptions(row.Routing, globalRule)
 		if err != nil {
-			return nil, fmt.Errorf("запись %d: %w", i+1, err)
+			return nil, nil, fmt.Errorf("запись %d: %w", i+1, err)
 		}
 		if row.Password == "" || len(row.Password) > 256 || strings.TrimSpace(row.Password) != row.Password ||
 			strings.ContainsRune(row.Password, '|') || strings.IndexFunc(row.Password, unicode.IsControl) != -1 ||
 			row.ExpiresAt < 0 {
-			return nil, fmt.Errorf("запись %d: неверный пароль или срок действия", i+1)
+			return nil, nil, fmt.Errorf("запись %d: неверный пароль или срок действия", i+1)
 		}
 		if _, exists := passwords[row.Password]; exists {
-			return nil, fmt.Errorf("запись %d: повтор пароля", i+1)
+			return nil, nil, fmt.Errorf("запись %d: повтор пароля", i+1)
 		}
 		passwords[row.Password] = &PasswordEntry{
 			Label: row.Name, ExpiresAt: row.ExpiresAt, VkHash: row.VkHash, IsDeactivated: row.IsDeactivated,
 			AppRouting: rule,
 		}
 	}
-	return passwords, nil
+	return passwords, globalRule, nil
 }
 
 func (d *desiredFile) reload(wgDev *device.Device) error {
@@ -81,7 +81,7 @@ func (d *desiredFile) reload(wgDev *device.Device) error {
 	if d.last != nil && sum == *d.last {
 		return nil
 	}
-	passwords, err := parseDesiredPasswords(data)
+	passwords, globalRule, err := parseDesiredPasswords(data)
 	if err != nil {
 		return err
 	}
@@ -93,6 +93,7 @@ func (d *desiredFile) reload(wgDev *device.Device) error {
 	}
 	next := *db
 	next.Passwords = passwords
+	next.OwnerAppRouting = globalRule
 	next.Devices = make(map[string]*ClientDevice, len(db.Devices))
 	for id, dev := range db.Devices {
 		next.Devices[id] = dev

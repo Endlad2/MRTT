@@ -53,7 +53,9 @@ class WireGuardHelper(context: Context) {
 
             val routingPrefix = "# MRTT-APP-ROUTING "
             val lines = configString.lines()
-            val routing = lines.singleOrNull { it.startsWith(routingPrefix) }?.let {
+            val routingLines = lines.filter { it.startsWith(routingPrefix) }
+            require(routingLines.size <= 1) { "Повтор App routing" }
+            val routing = routingLines.firstOrNull()?.let {
                 val encoded = it.removePrefix(routingPrefix)
                 require(encoded.length in 1..490) { "Недопустимый размер App routing" }
                 org.json.JSONObject(java.util.Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8))
@@ -91,14 +93,17 @@ class WireGuardHelper(context: Context) {
                     builder.excludeApplications(transportOnly)
                 }
             } else {
-                val savedExcluded = settingsStore.excludedApps.first()
-                val isWhitelist = routing?.getString("apps_mode")?.let { mode ->
-                    require(mode == "only" || mode == "except") { "Неизвестный режим App routing" }
+                val isWhitelist = routing?.optString("apps_mode")?.let { mode ->
+                    require(mode in setOf("", "only", "except")) { "Неизвестный режим App routing" }
                     mode == "only"
                 } ?: settingsStore.isWhitelist.first()
-                val userSelected = routing?.getJSONArray("packages")?.let { packages ->
-                    (0 until packages.length()).map(packages::getString).toSet()
-                } ?: savedExcluded.split(",").filter { it.isNotEmpty() }.toSet()
+                val userSelected = if (routing != null) {
+                    val packages = routing.optJSONArray("packages")
+                    if (packages == null) emptySet()
+                    else (0 until packages.length()).map(packages::getString).toSet()
+                } else {
+                    settingsStore.excludedApps.first().split(",").filter { it.isNotEmpty() }.toSet()
+                }
                 val transportPackages = setOf(appContext.packageName, "com.vkontakte.android", "com.vk.calls")
 
                 if (isWhitelist) {
@@ -131,8 +136,12 @@ class WireGuardHelper(context: Context) {
                 if (peer.persistentKeepalive.isPresent) peerBuilder.parsePersistentKeepalive(peer.persistentKeepalive.get().toString())
             }
             val bypassExcludeCount: Int
-            if (FORCE_FULL_TUNNEL) {
-                Log.w("WG", "FORCE_FULL_TUNNEL: игнорирую bypass routes — 0.0.0.0/0")
+            val panelIps = routing?.let { BypassRoutes.panelAllowedIps(it, appContext) }
+            if (panelIps != null) {
+                peerBuilder.parseAllowedIPs(panelIps)
+                BypassRoutes.noteAppliedAllowedIps(panelIps)
+                bypassExcludeCount = 0
+            } else if (routing != null || FORCE_FULL_TUNNEL) {
                 peerBuilder.parseAllowedIPs("0.0.0.0/0")
                 BypassRoutes.noteAppliedAllowedIps("0.0.0.0/0")
                 bypassExcludeCount = 0

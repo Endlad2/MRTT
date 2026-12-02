@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"regexp"
+	"strings"
 )
 
 type appRouting struct {
@@ -19,6 +21,7 @@ type appRouting struct {
 }
 
 var androidPackagePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+var routingDomainPattern = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting, error) {
 	raw = bytes.TrimSpace(raw)
@@ -29,19 +32,18 @@ func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting,
 	if err := json.Unmarshal(raw, &rule); err != nil {
 		return nil, errors.New("неверный объект app_routing")
 	}
-	if len(rule.Domains) != 0 || len(rule.IPs) != 0 || rule.TemplateDomains ||
-		(rule.DomainsMode != "" && rule.DomainsMode != "direct") || (rule.IPsMode != "" && rule.IPsMode != "direct") {
-		return nil, errors.New("app_routing: маршруты доменов и IP пока не поддерживаются")
+	if rule.TemplateDomains {
+		return nil, errors.New("app_routing: встроенный список доменов пока не поддерживается")
 	}
 	switch rule.Mode {
 	case "", "all":
-		return nil, nil
+		rule.Mode, rule.Packages = "", nil
 	case "except", "only":
 		if len(rule.Packages) == 0 {
-			if rule.Mode == "except" {
-				return nil, nil
+			if rule.Mode == "only" {
+				return nil, errors.New("app_routing: пустой список в режиме only")
 			}
-			return nil, errors.New("app_routing: пустой список в режиме only")
+			rule.Mode = ""
 		}
 	default:
 		return nil, errors.New("app_routing: неизвестный режим приложений")
@@ -51,11 +53,46 @@ func appRoutingOptions(raw json.RawMessage, inherited *appRouting) (*appRouting,
 			return nil, errors.New("app_routing: неверное имя пакета Android")
 		}
 	}
+	if !validRoutingMode(rule.DomainsMode, len(rule.Domains)) || !validRoutingMode(rule.IPsMode, len(rule.IPs)) {
+		return nil, errors.New("app_routing: неверный режим маршрутизации домена или IP")
+	}
+	for _, host := range rule.Domains {
+		if len(host) > 253 || !routingDomainPattern.MatchString(host) {
+			return nil, errors.New("app_routing: неверный домен")
+		}
+	}
+	for _, ip := range rule.IPs {
+		if !validRoutingIP(ip) {
+			return nil, errors.New("app_routing: неверный IPv4, сеть или диапазон")
+		}
+	}
+	if rule.Mode == "" && len(rule.Domains) == 0 && len(rule.IPs) == 0 {
+		return nil, nil
+	}
 	// GETCONF has to fit in one application datagram even at the configured DTLS MTU.
 	if len(rule.wireComment()) > 490 {
 		return nil, errors.New("app_routing: список приложений слишком велик для одного пакета")
 	}
 	return &rule, nil
+}
+
+func validRoutingMode(mode string, count int) bool {
+	return mode == "" || mode == "direct" || mode == "tunnel" && count > 0
+}
+
+func validRoutingIP(value string) bool {
+	if first, last, ok := strings.Cut(value, "-"); ok {
+		start, startErr := netip.ParseAddr(first)
+		end, endErr := netip.ParseAddr(last)
+		return startErr == nil && endErr == nil && start.Is4() && end.Is4() && start.Compare(end) <= 0
+	}
+	if address, err := netip.ParseAddr(value); err == nil {
+		return address.Is4()
+	}
+	if prefix, err := netip.ParsePrefix(value); err == nil {
+		return prefix.Addr().Is4()
+	}
+	return false
 }
 
 func (a *appRouting) wireComment() string {

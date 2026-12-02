@@ -282,11 +282,12 @@ var (
 )
 
 type Database struct {
-	MainPassword string                    `json:"-"`
-	AdminID      string                    `json:"-"`
-	BotToken     string                    `json:"-"`
-	Passwords    map[string]*PasswordEntry `json:"passwords"`
-	Devices      map[string]*ClientDevice  `json:"devices"`
+	OwnerAppRouting *appRouting               `json:"-"`
+	MainPassword    string                    `json:"-"`
+	AdminID         string                    `json:"-"`
+	BotToken        string                    `json:"-"`
+	Passwords       map[string]*PasswordEntry `json:"passwords"`
+	Devices         map[string]*ClientDevice  `json:"devices"`
 }
 
 var (
