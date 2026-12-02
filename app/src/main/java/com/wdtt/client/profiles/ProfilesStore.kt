@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -111,6 +113,8 @@ class ProfilesStore(context: Context) {
             }
             list
         }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     val groups: Flow<List<ProfileGroup>> = dataStore.data
         .catch { emit(emptyPreferences()) }

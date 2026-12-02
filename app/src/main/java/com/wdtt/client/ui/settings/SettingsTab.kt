@@ -1,5 +1,9 @@
 package com.wdtt.client.ui
 
+import com.wdtt.client.BindingDialog
+import com.wdtt.client.TurnBindings
+import androidx.compose.runtime.produceState
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -290,18 +294,6 @@ fun SettingsTabContent(
     } else {
         workersInput.coerceIn(WORKERS_PER_GROUP.toFloat(), dynamicMaxWorkers)
     }
-
-    val hashErrors = remember(currentHashesRaw) {
-        buildList {
-            val parts = currentHashesRaw.split(Regex("[,\\s\\n]+")).filter { it.isNotEmpty() }
-            parts.forEachIndexed { i, h ->
-                if (h.isNotBlank() && h.length < 16) add("Хеш ${i + 1} — короткий")
-            }
-            val filled = parts.filter { it.isNotBlank() && it.length >= 16 }
-            if (filled.size != filled.distinct().size) add("Есть дубликаты хешей")
-        }
-    }
-    val hasInputHashErrors = hashErrors.isNotEmpty()
 
     var showSecretsDialog by rememberSaveable { mutableStateOf(false) }
     var initialized by remember { mutableStateOf(false) }
@@ -617,7 +609,7 @@ fun SettingsTabContent(
             onAction = { runDiagnosticsAction(it) },
             onCopy = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Проверка соединения qWDTT", ConnectionDiagnostics.reportText(diagState)))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Проверка соединения MRTT", ConnectionDiagnostics.reportText(diagState)))
                 Toast.makeText(context, "Отчёт скопирован — паролей и ключей в нём нет", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showDiagSheet = false },
@@ -1138,7 +1130,7 @@ fun SettingsTabContent(
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                                 Text(
-                                    "Без них не видно статус туннеля, капчу и вход VK. На Xiaomi/Samsung включите уведомления для qWDTT вручную.",
+                                    "Без них не видно статус туннеля, капчу и вход VK. На Xiaomi/Samsung включите уведомления для MRTT вручную.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
@@ -1592,7 +1584,7 @@ fun SettingsTabContent(
                         ) {
                             Column {
                                 Text(
-                                    text = "qWDTT",
+                                    text = "MRTT",
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1607,24 +1599,9 @@ fun SettingsTabContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/darkbitVPN"))
-                                        context.startActivity(intent)
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Telegram", style = MaterialTheme.typography.labelMedium)
-                                }
-
                                 OutlinedButton(
                                     onClick = {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/SpaceNeuroX/proxy-turn-vk-android"))
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ttrroyy/MRTT"))
                                         context.startActivity(intent)
                                     },
                                     shape = RoundedCornerShape(8.dp),
@@ -1636,123 +1613,10 @@ fun SettingsTabContent(
                         }
 
                         Text(
-                            text = "Форк оригинального проекта amurcanov/proxy-turn-vk-android от разработчика SpaceNeuroX.",
+                            text = "MRTT · GNU GPL v3",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        OutlinedButton(
-                            onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://pay.cloudtips.ru/p/64a6c43c")
-                                )
-                                context.startActivity(intent)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                "Поблагодарить разработчика",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        Text(
-                            text = "Если приложение помогает — можно оставить чаевые через CloudTips.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        
-                        Spacer(modifier = Modifier.height(8.dp))
-                        
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Info,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        "Готовые профили",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                                
-                                Text(
-                                    "Вы можете получить готовые конфиги напрямую в этих Telegram-ботах:",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/darkbit_vpnbot"))
-                                            context.startActivity(intent)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            contentColor = MaterialTheme.colorScheme.primary
-                                        ),
-                                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            "🤖 @darkbit_vpnbot",
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/sidylinkbot"))
-                                            context.startActivity(intent)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            contentColor = MaterialTheme.colorScheme.primary
-                                        ),
-                                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            "🤖 @sidylinkbot",
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
@@ -1838,14 +1702,14 @@ fun SettingsTabContent(
                         OutlinedButton(
                             onClick = {
                                 val reportText = """
-                                    Приложение: qWDTT
+                                    Приложение: MRTT
                                     Версия: $currentVersion
                                     Android API: ${Build.VERSION.SDK_INT}
                                     Архитектура (ABI): ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}
                                     Устройство: ${Build.MANUFACTURER} ${Build.MODEL}
                                 """.trimIndent()
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("qWDTT Report", reportText))
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Отчёт MRTT", reportText))
                                 Toast.makeText(context, "Отчёт о системе скопирован!", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -1870,11 +1734,25 @@ fun SettingsTabContent(
         }
     }
 
+    var openBinding by remember { mutableStateOf<String?>(null) }
+    var bindingRevision by remember { mutableStateOf(0) }
+    val bindingProvider by produceState<String?>(null, currentProfileId, savedPeer, bindingRevision) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { TurnBindings(context).forProfile(currentProfileId, savedPeer)?.provider }.getOrNull()
+        }
+    }
+    openBinding?.let { provider ->
+        BindingDialog(currentProfileId, savedPeer, provider) {
+            openBinding = null
+            bindingRevision++
+        }
+    }
+    var showConnectionControls by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(16.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ═══ Топ-тулбар с заголовком и иконкой настроек ═══
@@ -1886,8 +1764,8 @@ fun SettingsTabContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "qWDTT",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                text = "Транспорт",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
             
@@ -1919,7 +1797,24 @@ fun SettingsTabContent(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Транспорт", style = MaterialTheme.typography.titleMedium)
+            ConnectionModeSwitch(
+                options = listOf(ConnectionModeOption("vk", "VK"), ConnectionModeOption("max", "MAX")),
+                selected = bindingProvider ?: "vk",
+                enabled = !tunnelRunning && !tunnelConnecting && currentProfileId.isNotBlank() && savedPeer.isNotBlank(),
+                onSelect = { openBinding = it },
+            )
+            TextButton(onClick = { openBinding = bindingProvider ?: "vk" },
+                enabled = !tunnelRunning && !tunnelConnecting && currentProfileId.isNotBlank() && savedPeer.isNotBlank()) {
+                Text(if (bindingProvider == "max") "Серверная привязка MAX" else "Серверная привязка VK / MAX")
+            }
+        }
+
+        TextButton(onClick = { showConnectionControls = !showConnectionControls }) {
+            Text(if (showConnectionControls) "Скрыть параметры подключения" else "Параметры подключения")
+        }
+        if (showConnectionControls) {
 
         // ═══ Подключение — главное действие, сразу на экране ═══
         val tunnelSecretsMissing = savedConnectionPassword.isBlank()
@@ -2185,6 +2080,8 @@ fun SettingsTabContent(
             }
         }
 
+        }
+
         AnimatedVisibility(
             visible = shouldShowDiagnosticsCard(diagState, diagActiveWorkers),
             enter = expandVertically(tween(260)) + fadeIn(tween(260)),
@@ -2226,34 +2123,15 @@ fun SettingsTabContent(
                 )
             )
 
-            OutlinedButton(
-                 onClick = {},
-                 enabled = false,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (hasInputHashErrors) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                )
-            ) {
-                Icon(Icons.Default.Tag, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                 Text("Звонки создаются из аккаунта VK", fontWeight = FontWeight.SemiBold)
-            }
-
-            val errorTexts = hashErrors.filter { !it.contains("короткий") }
-            if (errorTexts.isNotEmpty()) {
-                Text(
-                    text = errorTexts.joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
+            Text(
+                when (bindingProvider) {
+                    "max" -> "Серверная привязка MAX"
+                    "vk" -> "Серверная привязка VK"
+                    else -> "Звонки создаются из аккаунта VK"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // ═══ Мощность + Капча ═══

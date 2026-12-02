@@ -1,5 +1,12 @@
 package com.wdtt.client
 
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import com.wdtt.client.ui.mrttGlass
+
 import com.wdtt.client.ui.rememberQrScanner
 
 import android.Manifest
@@ -20,15 +27,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
@@ -55,11 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -69,7 +67,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import com.wdtt.client.ui.AppUpdateDialog
-import com.wdtt.client.ui.SupportNoticeDialog
 import com.wdtt.client.ui.ProfilesTab
 import com.wdtt.client.ui.LogsTab
 import com.wdtt.client.ui.SettingsTab
@@ -78,11 +75,6 @@ import com.wdtt.client.ui.ExceptionsTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
 
@@ -293,14 +285,12 @@ fun MainScreen(
     val unreadErrors by TunnelManager.unreadErrorCount.collectAsStateWithLifecycle()
     val tunnelRunning by TunnelManager.running.collectAsStateWithLifecycle()
     val openAppSettingsRequest by TunnelManager.openAppSettingsRequest.collectAsStateWithLifecycle()
-    val hasSeenWelcomeDialog by settingsStore.hasSeenWelcomeDialog.collectAsStateWithLifecycle(initialValue = true)
     val view = LocalView.current
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var dragTargetIndex by remember { mutableIntStateOf(-1) }
-    var dragProgress by remember { mutableFloatStateOf(0f) }
+    val tabStateHolder = rememberSaveableStateHolder()
     val updateCheckIntervalHours by settingsStore.updateCheckIntervalHours.collectAsStateWithLifecycle(
         initialValue = DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
     )
@@ -313,10 +303,9 @@ fun MainScreen(
         navItems.filter { isAdminInterface || it.id != 1 }
     }
     var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
-    var showSupportNotice by remember { mutableStateOf(false) }
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val safeBottomInset = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
-    val navOverlayReserve = safeBottomInset + 96.dp
+    val navOverlayReserve = safeBottomInset + 81.dp
 
     LaunchedEffect(selectedTab) {
         if (selectedTab == 4) TunnelManager.clearUnreadErrors()
@@ -354,16 +343,6 @@ fun MainScreen(
     val scanQr = rememberQrScanner { contents ->
         pendingQrText = contents
         selectedTab = 2
-    }
-
-    LaunchedEffect(Unit) {
-        val supportShownFor = settingsStore.supportNoticeShownVersionCode.first()
-        val currentCode = BuildConfig.VERSION_CODE
-        if (currentCode >= SettingsStore.SUPPORT_NOTICE_VERSION_CODE &&
-            supportShownFor < SettingsStore.SUPPORT_NOTICE_VERSION_CODE
-        ) {
-            showSupportNotice = true
-        }
     }
 
     // Тихое автообновление подписок при открытии (не во время туннеля).
@@ -408,13 +387,6 @@ fun MainScreen(
                     Toast.LENGTH_SHORT
                 ).show()
             }
-        }
-    }
-
-    fun dismissSupportNotice() {
-        showSupportNotice = false
-        scope.launch {
-            settingsStore.saveSupportNoticeShownVersionCode(BuildConfig.VERSION_CODE)
         }
     }
 
@@ -478,23 +450,23 @@ fun MainScreen(
             containerColor = Color.Transparent,
             topBar = {
                 Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("MRTT", fontWeight = FontWeight.Bold, fontSize = 25.sp)
-                        Text(currentVersion, style = MaterialTheme.typography.bodySmall)
+                        Text("MRTT", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(currentVersion, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = {
+                    IconButton(modifier = Modifier.size(38.dp), onClick = {
                         selectedTab = 2
                         requestCreateProfile = true
                     }) {
                         Icon(Icons.Filled.ImportExport, contentDescription = "Импорт конфигурации")
                     }
-                    IconButton(onClick = scanQr) {
+                    IconButton(modifier = Modifier.size(38.dp), onClick = scanQr) {
                         Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR-код")
                     }
-                    IconButton(onClick = { TunnelManager.requestOpenAppSettings() }) {
+                    IconButton(modifier = Modifier.size(38.dp), onClick = { TunnelManager.requestOpenAppSettings() }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки")
                     }
                 }
@@ -505,56 +477,10 @@ fun MainScreen(
                     .fillMaxSize()
                     .padding(padding)
                     .consumeWindowInsets(padding)
-                    .pointerInput(selectedTab, activeNavItems) {
-                        var totalDrag = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                totalDrag = 0f
-                                dragTargetIndex = -1
-                                dragProgress = 0f
-                            },
-                            onDragCancel = {
-                                dragTargetIndex = -1
-                                dragProgress = 0f
-                            },
-                            onDragEnd = {
-                                if (dragTargetIndex in activeNavItems.indices && dragProgress >= 0.5f) {
-                                    selectedTab = activeNavItems[dragTargetIndex].id
-                                    if (selectedTab == 4) TunnelManager.clearUnreadErrors()
-                                }
-                                dragTargetIndex = -1
-                                dragProgress = 0f
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            totalDrag += dragAmount
-                            if (abs(totalDrag) < 12f) {
-                                dragTargetIndex = -1
-                                dragProgress = 0f
-                                return@detectHorizontalDragGestures
-                            }
-
-                            val currentActiveIndex = activeNavItems.indexOfFirst { it.id == selectedTab }
-                            val candidate = if (totalDrag < 0f) currentActiveIndex + 1 else currentActiveIndex - 1
-                            if (candidate !in activeNavItems.indices) {
-                                dragTargetIndex = -1
-                                dragProgress = 0f
-                                return@detectHorizontalDragGestures
-                            }
-
-                            dragTargetIndex = candidate
-                            dragProgress = (abs(totalDrag) / 180f).coerceIn(0f, 1f)
-                        }
-                    }
             ) {
-                androidx.compose.animation.Crossfade(
-                    targetState = selectedTab,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = navOverlayReserve),
-                    label = "tab_content"
-                ) { tab ->
-                    when (tab) {
+                Box(Modifier.fillMaxSize().padding(bottom = navOverlayReserve)) {
+                    tabStateHolder.SaveableStateProvider(selectedTab) {
+                    when (selectedTab) {
                         0 -> ConnectionHome(
                             settingsStore = settingsStore,
                             openProfiles = { selectedTab = 2 },
@@ -572,7 +498,7 @@ fun MainScreen(
                         )
                         1 -> ServersTab()
                         2 -> ProfilesTab(
-                            onProfileApplied = { selectedTab = 0 },
+                            onProfileApplied = { selectedTab = 5 },
                             importFileUri = MainActivity.pendingFileUri.value,
                             onImportHandled = { MainActivity.pendingFileUri.value = null },
                             requestCreateProfile = requestCreateProfile,
@@ -586,13 +512,12 @@ fun MainScreen(
                         3 -> ExceptionsTab()
                         4 -> LogsTab()
                     }
+                    }
                 }
 
                 ProxyNavigationBar(
                     navItems = activeNavItems,
                     selectedTab = selectedTab,
-                    dragTargetIndex = dragTargetIndex,
-                    dragProgress = dragProgress,
                     unreadErrors = unreadErrors,
                     tunnelRunning = tunnelRunning,
                     onTabSelected = { visualIndex ->
@@ -602,118 +527,12 @@ fun MainScreen(
                             selectedTab = tabId
                             if (tabId == 4) TunnelManager.clearUnreadErrors()
                         }
-                        dragTargetIndex = -1
-                        dragProgress = 0f
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
         }
 
-    }
-
-    if (!hasSeenWelcomeDialog) {
-        AlertDialog(
-            onDismissRequest = { 
-                scope.launch { settingsStore.saveHasSeenWelcomeDialog(true) }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Готовые профили",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Вы можете получить готовые конфиги напрямую в этих Telegram-ботах:",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/darkbit_vpnbot"))
-                                context.startActivity(intent)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(vertical = 10.dp)
-                        ) {
-                            Text(
-                                "🤖 @darkbit_vpnbot",
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/sidylinkbot"))
-                                context.startActivity(intent)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(vertical = 10.dp)
-                        ) {
-                            Text(
-                                "🤖 @sidylinkbot",
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Следите за обновлениями",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Все дальнейшие обновления и новости мы будем публиковать в нашем канале:",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Button(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppLinks.TELEGRAM_CHANNEL))
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(vertical = 10.dp)
-                    ) {
-                        Text("📢 @darkbitVPN", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Text(
-                        "Просто скопируйте текст профиля или конфигурационный файл и импортируйте его на вкладке «Профили». Эта памятка также доступна в настройках.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { scope.launch { settingsStore.saveHasSeenWelcomeDialog(true) } }
-                ) {
-                    Text("Понятно")
-                }
-            }
-        )
     }
 
     pendingRelease?.let { release ->
@@ -739,12 +558,6 @@ fun MainScreen(
         )
     }
 
-    if (showSupportNotice) {
-        SupportNoticeDialog(
-            versionName = BuildConfig.VERSION_NAME,
-            onDismiss = { dismissSupportNotice() },
-        )
-    }
 }
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
@@ -752,99 +565,69 @@ fun MainScreen(
 private fun ProxyNavigationBar(
     navItems: List<NavItem>,
     selectedTab: Int,
-    dragTargetIndex: Int,
-    dragProgress: Float,
     unreadErrors: Int,
     tunnelRunning: Boolean,
     onTabSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.22f
-    val selectedColor = colors.onPrimary
     val unselectedColor = colors.onSurfaceVariant
-    val shellColor = if (isDark) {
-        colors.surface.copy(alpha = 0.78f)
-    } else {
-        lerp(colors.surface, colors.surfaceVariant, 0.48f).copy(alpha = 0.95f)
-    }
-    val shellBorder = if (isDark) {
-        colors.outlineVariant.copy(alpha = 0.42f)
-    } else {
-        colors.outline.copy(alpha = 0.16f)
-    }
-    val indicatorColor = colors.primary
-    val indicatorIndex = remember { Animatable(0f) }
+    val shellShape = RoundedCornerShape(28.dp)
+    val indicatorShape = RoundedCornerShape(20.dp)
     val selectedVisualIndex = navItems.indexOfFirst { it.id == selectedTab }.coerceAtLeast(0)
-    val dragVisualIndex = indicatorIndex.value
+    val indicatorIndex = remember { Animatable(selectedVisualIndex.toFloat()) }
 
     LaunchedEffect(selectedVisualIndex, navItems) {
-        if (dragTargetIndex !in navItems.indices) {
-            indicatorIndex.animateTo(
-                targetValue = selectedVisualIndex.toFloat(),
-                animationSpec = tween(
-                    durationMillis = 720,
-                    easing = CubicBezierEasing(0.2f, 0.9f, 0.24f, 1f)
-                )
-            )
-        }
-    }
-
-    LaunchedEffect(selectedVisualIndex, dragTargetIndex, dragProgress, navItems) {
-        if (dragTargetIndex in navItems.indices) {
-            val target = selectedVisualIndex.toFloat() + (dragTargetIndex - selectedVisualIndex) * dragProgress
-            indicatorIndex.snapTo(target)
-        }
+        indicatorIndex.animateTo(selectedVisualIndex.toFloat(), tween(140))
     }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        val trackPadding = 8.dp
+        val trackPadding = 4.dp
         val itemWidth = (maxWidth - trackPadding * 2) / navItems.size
-        val indicatorOffset = trackPadding + itemWidth * dragVisualIndex
 
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = shellColor,
-            border = BorderStroke(1.dp, shellBorder),
+            shape = shellShape,
+            color = Color.Transparent,
             tonalElevation = 0.dp,
-            shadowElevation = if (isDark) 10.dp else 8.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().mrttGlass(shellShape)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(72.dp)
+                    .height(66.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = indicatorColor,
+                    shape = indicatorShape,
+                    color = Color.Transparent,
                     modifier = Modifier
-                        .offset { androidx.compose.ui.unit.IntOffset(x = indicatorOffset.roundToPx(), y = 0) }
-                        .padding(vertical = 8.dp)
+                        .offset { androidx.compose.ui.unit.IntOffset((trackPadding + itemWidth * indicatorIndex.value).roundToPx(), 0) }
+                        .padding(vertical = 4.dp)
                         .width(itemWidth)
                         .fillMaxHeight()
+                        .mrttGlass(indicatorShape, selected = true)
                 ) {}
 
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = trackPadding, vertical = 6.dp)
+                        .padding(horizontal = trackPadding, vertical = 7.dp)
+                        .selectableGroup()
                 ) {
                     navItems.forEachIndexed { index, item ->
-                        val emphasis = (1f - abs(index - dragVisualIndex)).coerceIn(0f, 1f)
-                        val iconColor = lerp(unselectedColor, selectedColor, emphasis)
+                        val selected = item.id == selectedTab
+                        val iconColor = if (selected) colors.onSurface else unselectedColor
 
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(22.dp))
-                                .clickable { onTabSelected(index) },
+                                .selectable(selected, role = Role.Tab, onClick = { onTabSelected(index) }),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -852,7 +635,7 @@ private fun ProxyNavigationBar(
                                 Icon(
                                     // Плоские outlined-иконки; активная вкладка — через цветной контейнер.
                                     imageVector = if (item.id == selectedTab) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = item.label,
+                                    contentDescription = null,
                                     modifier = Modifier.size(22.dp),
                                     tint = iconColor
                                 )
@@ -870,10 +653,10 @@ private fun ProxyNavigationBar(
                             Text(
                                 text = item.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     letterSpacing = 0.1.sp
                                 ),
-                                fontWeight = if (emphasis > 0.55f) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = iconColor,
                                 maxLines = 1
                             )
@@ -896,102 +679,18 @@ private fun openReleaseUrl(context: Context, url: String) {
     }
 }
 
-private fun android16OrbShape(points: Int, innerRatio: Float): Shape = GenericShape { size, _ ->
-    val centerX = size.width / 2f
-    val centerY = size.height / 2f
-    val outerRadius = min(size.width, size.height) / 2f
-    val innerRadius = outerRadius * innerRatio
-
-    for (i in 0 until points * 2) {
-        val angle = (-PI / 2.0) + (i * PI / points)
-        val radius = if (i % 2 == 0) outerRadius else innerRadius
-        val x = centerX + (radius * cos(angle)).toFloat()
-        val y = centerY + (radius * sin(angle)).toFloat()
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
-    }
-    close()
-}
-
-private val Android16OrbLarge: Shape = android16OrbShape(points = 18, innerRatio = 0.90f)
-private val Android16OrbMedium: Shape = android16OrbShape(points = 20, innerRatio = 0.92f)
-private val Android16OrbSmall: Shape = android16OrbShape(points = 16, innerRatio = 0.88f)
-
 @Composable
 private fun AppBackdrop(modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.22f
-    val baseBrush = remember(colors.background, colors.surface, colors.surfaceVariant) {
-        Brush.verticalGradient(
-            colors = if (isDark) {
-                listOf(
-                    lerp(colors.background, colors.surface, 0.18f),
-                    colors.background,
-                    lerp(colors.surfaceVariant, colors.background, 0.72f)
-                )
-            } else {
-                listOf(
-                    lerp(colors.background, colors.surface, 0.78f),
-                    colors.background,
-                    lerp(colors.surfaceVariant, colors.background, 0.30f)
-                )
-            }
-        )
-    }
-    val topGlow = colors.primary.copy(alpha = if (isDark) 0.04f else 0.065f)
-    val leftGlow = if (isDark) {
-        colors.tertiary.copy(alpha = 0.03f)
-    } else {
-        lerp(colors.tertiary, colors.secondaryContainer, 0.74f).copy(alpha = 0.16f)
-    }
-    val bottomGlow = if (isDark) {
-        colors.primary.copy(alpha = 0.028f)
-    } else {
-        lerp(colors.secondary, colors.primaryContainer, 0.70f).copy(alpha = 0.14f)
-    }
-    val lightOrbOutline = colors.outlineVariant.copy(alpha = 0.18f)
-    val topOrbGlow = if (isDark) {
-        topGlow
-    } else {
-        lerp(colors.primary, colors.primaryContainer, 0.72f).copy(alpha = 0.22f)
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(baseBrush)
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = (-86).dp, y = (-126).dp)
-                .size(258.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(topOrbGlow)
-                .then(
-                    if (isDark) Modifier else Modifier.border(1.dp, lightOrbOutline, androidx.compose.foundation.shape.CircleShape)
-                )
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = (-44).dp, y = 28.dp)
-                .size(146.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(leftGlow)
-                .then(
-                    if (isDark) Modifier else Modifier.border(1.dp, lightOrbOutline.copy(alpha = 0.22f), androidx.compose.foundation.shape.CircleShape)
-                )
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 62.dp, y = (-208).dp)
-                .size(198.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(bottomGlow)
-                .then(
-                    if (isDark) Modifier else Modifier.border(1.dp, lightOrbOutline.copy(alpha = 0.20f), androidx.compose.foundation.shape.CircleShape)
-                )
-        )
-    }
+    val background = MaterialTheme.colorScheme.background
+    Box(modifier.background(background).drawWithCache {
+        val shades = if (background.luminance() > 0.5f && size.width > 0f) {
+            val colors = listOf(Color(0x1A46465A), Color.Transparent)
+            listOf(
+                Brush.radialGradient(colors, androidx.compose.ui.geometry.Offset(size.width * .92f, size.height * .10f), size.width * .85f),
+                Brush.radialGradient(colors, androidx.compose.ui.geometry.Offset(size.width * .02f, size.height * .48f), size.width * .80f),
+                Brush.radialGradient(colors, androidx.compose.ui.geometry.Offset(size.width * .80f, size.height * .95f), size.width * .90f),
+            )
+        } else emptyList()
+        onDrawBehind { shades.forEach { drawRect(it) } }
+    })
 }

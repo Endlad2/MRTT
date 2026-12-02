@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -89,6 +91,8 @@ class ServersStore(context: Context) {
     val servers: Flow<List<ManagedServer>> = dataStore.data
         .catch { emit(emptyPreferences()) }
         .map { prefs -> parseServers(prefs) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     private fun parseServers(prefs: androidx.datastore.preferences.core.Preferences): List<ManagedServer> {
         val idsRaw = prefs[idsKey()] ?: ""

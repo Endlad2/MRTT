@@ -1,9 +1,11 @@
 package com.wdtt.client.ui
 
+import androidx.compose.ui.graphics.Color
+
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,8 +103,15 @@ fun ServersTab() {
         }
     }
 
-    Crossfade(targetState = screen, label = "servers_tab_content") { current ->
-        when (val s = current) {
+    val screenStateHolder = rememberSaveableStateHolder()
+    val screenKey = when (val current = screen) {
+        ServersTabScreen.ServerList -> "list"
+        is ServersTabScreen.ServerOverview -> "overview:${current.serverId}"
+        is ServersTabScreen.AccessList -> "access:${current.serverId}"
+        is ServersTabScreen.ServerDeploy -> "deploy:${current.serverId.orEmpty()}"
+    }
+    screenStateHolder.SaveableStateProvider(screenKey) {
+        when (val s = screen) {
             is ServersTabScreen.ServerList -> ServerListScreen(
                 serversStore = serversStore,
                 onOpenServer = { id -> screen = ServersTabScreen.ServerOverview(id) },
@@ -495,12 +504,12 @@ private fun ServerListScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         if (multiSelectMode) "Выберите серверы" else "Серверы",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        if (multiSelectMode) "Выбрано: ${selectedForDeploy.size}" else "Управление вашими VPS",
+                        if (multiSelectMode) "Выбрано: ${selectedForDeploy.size}" else "VPS, на которые вы ставите MRTT. Установка и настройка подключения выполняются по SSH.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -525,39 +534,21 @@ private fun ServerListScreen(
             }
 
             if (servers.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            Icons.Filled.Dns,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(48.dp),
-                        )
-                        Spacer(modifier = Modifier.height(26.dp))
-                        Text(
-                            "Добавьте первый VPS, чтобы установить сервер и управлять пользователями",
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(modifier = Modifier.height(30.dp))
-                        Button(
-                            onClick = onAddServer,
-                            modifier = Modifier.widthIn(max = 304.dp).fillMaxWidth().heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Добавить сервер")
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AppSectionCard(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(24.dp))
+                            Text("Серверов пока нет", fontWeight = FontWeight.SemiBold)
                         }
+                        Text(
+                            "1. Добавьте VPS: адрес, SSH-логин и пароль или ключ.\n" +
+                                "2. Откройте сервер и установите MRTT.\n" +
+                                "3. Создайте профили и поделитесь ими ссылкой или QR-кодом.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                    AddServerButton(onAddServer)
                 }
             } else {
                 LazyColumn(
@@ -566,7 +557,7 @@ private fun ServerListScreen(
                         start = 20.dp,
                         end = 20.dp,
                         top = 4.dp,
-                        bottom = if (multiSelectMode) 24.dp else 104.dp,
+                        bottom = 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -591,6 +582,7 @@ private fun ServerListScreen(
                             )
                         }
                     }
+                    if (!multiSelectMode) item(key = "add-server") { AddServerButton(onAddServer) }
                 }
             }
 
@@ -611,18 +603,6 @@ private fun ServerListScreen(
             }
         }
 
-        if (!multiSelectMode && servers.isNotEmpty()) {
-            FloatingActionButton(
-                onClick = onAddServer,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 22.dp).size(58.dp),
-                shape = RoundedCornerShape(20.dp),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp, pressedElevation = 8.dp),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Добавить сервер")
-            }
-        }
     }
 
     if (showMultiDeployConfirm) {
@@ -686,6 +666,18 @@ private fun ServerListScreen(
 }
 
 @Composable
+private fun AddServerButton(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(percent = 50)
+    Surface(onClick = onClick, color = Color.Transparent, shape = shape,
+        modifier = Modifier.fillMaxWidth().height(52.dp).mrttGlass(shape)) {
+        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Text("Добавить сервер", modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+@Composable
 private fun ServerCard(
     server: ManagedServer,
     multiSelectMode: Boolean,
@@ -709,14 +701,7 @@ private fun ServerCard(
                 Checkbox(checked = isChecked, onCheckedChange = onCheckedChange)
                 Spacer(modifier = Modifier.width(8.dp))
             } else {
-                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                    Icon(
-                        Icons.Filled.Dns,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(11.dp).size(22.dp),
-                    )
-                }
+                Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(24.dp))
                 Spacer(modifier = Modifier.width(12.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -727,30 +712,12 @@ private fun ServerCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (server.name.isNotBlank() && server.name != server.ip) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        server.ip,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    if (server.manualPortsEnabled) "SSH ${server.sshPort} · WG ${server.wgPort}" else "SSH ${server.sshPort}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    "${server.ip} · SSH ${server.sshPort} · UDP ${server.dtlsPort}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!multiSelectMode) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Открыть сервер",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

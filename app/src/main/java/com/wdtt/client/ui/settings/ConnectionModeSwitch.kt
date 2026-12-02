@@ -33,6 +33,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 
 /** Один сегмент переключателя режима. */
 internal data class ConnectionModeOption(
@@ -54,71 +61,39 @@ internal fun ConnectionModeSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
-    val selectedIndex = options.indexOfFirst { it.mode == selected }.coerceAtLeast(0)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .alpha(if (enabled) 1f else 0.6f)
-            .clip(shape)
-            .background(colors.surfaceVariant.copy(alpha = 0.45f))
-            .border(1.dp, colors.outline.copy(alpha = 0.25f), shape)
-            .padding(4.dp),
-    ) {
-        val segmentWidth = maxWidth / options.size
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-            label = "modeIndicator",
-        )
-
-        // Плашка выбранного сегмента.
-        Surface(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(segmentWidth)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(12.dp),
-            color = colors.secondaryContainer,
-            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
-            shadowElevation = 1.dp,
-        ) {}
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.Start,
-        ) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { option ->
                 val isSelected = option.mode == selected
-                val content by animateColorAsState(
-                    targetValue = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                    label = "modeContent",
-                )
-                Box(
+                Surface(
                     modifier = Modifier
-                        .width(segmentWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
+                        .weight(1f).height(48.dp).alpha(if (enabled) 1f else .6f)
+                        .mrttGlass(shape, isSelected).clip(shape)
                         .selectable(
                             selected = isSelected,
                             enabled = enabled,
                             role = Role.RadioButton,
                             onClick = { if (!isSelected) onSelect(option.mode) },
                         ),
-                    contentAlignment = Alignment.Center,
+                    shape = shape,
+                    color = Color.Transparent,
+                    contentColor = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
                 ) {
+                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically) {
+                    if (isSelected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(
                         text = option.label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    }
                 }
             }
-        }
     }
 }

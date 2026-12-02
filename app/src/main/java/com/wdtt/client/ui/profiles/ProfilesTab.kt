@@ -97,6 +97,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.SwipeToDismiss
 import androidx.compose.material.DismissValue
 import androidx.compose.material.DismissDirection
@@ -111,7 +112,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 
@@ -416,7 +417,7 @@ fun ProfilesTab(
     var isDragging by remember { mutableStateOf(false) }
     var draggedIndex by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
-    var itemHeights by remember { mutableStateOf(mapOf<String, Int>()) }
+    val itemHeights = remember { mutableMapOf<String, Int>() }
 
     LaunchedEffect(visibleProfiles, isDragging) {
         if (!isDragging) {
@@ -988,7 +989,7 @@ fun ProfilesTab(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        "qWDTT автоматически считывает и импортирует настройки из ссылок, файлов и QR-кодов.",
+                        "MRTT импортирует профили из ссылок, файлов и QR-кодов.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1093,13 +1094,13 @@ fun ProfilesTab(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+        item(key = "profiles-header") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1276,8 +1277,10 @@ fun ProfilesTab(
                 }
             )
         }
+        }
+        }
 
-        if (profiles.isEmpty()) {
+        if (profiles.isEmpty()) item(key = "profiles-empty") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1329,7 +1332,7 @@ fun ProfilesTab(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    "Где взять конфиги?",
+                                    "Профили подключения",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -1337,69 +1340,20 @@ fun ProfilesTab(
                             }
                             
                             Text(
-                                "Вы можете получить готовые профили напрямую в этих Telegram-ботах:",
+                                "Создайте профиль или импортируйте ссылку, файл или QR-код от владельца сервера.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
 
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/darkbit_vpnbot"))
-                                        context.startActivity(intent)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        contentColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        "🤖 @darkbit_vpnbot",
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-
-                                Button(
-                                    onClick = {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/sidylinkbot"))
-                                        context.startActivity(intent)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        contentColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        "🤖 @sidylinkbot",
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
-        } else if (visibleProfiles.isEmpty()) {
+        } else if (visibleProfiles.isEmpty()) item(key = "profiles-filter-empty") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1415,11 +1369,9 @@ fun ProfilesTab(
                 )
             }
         } else {
-            draggingList.forEachIndexed { index, profile ->
-                androidx.compose.runtime.key(profile.id) {
+            items(draggingList, key = { "profile:${it.id}" }) { profile ->
                     val isActive = profile.id == currentProfileId
-                    val effectiveHashes = if (profile.useGlobalHashes) globalHashes.ifEmpty { profile.vkHashes } else profile.vkHashes
-                    val hasIssue = effectiveHashes.isBlank() || profile.password.isBlank()
+                    val hasIssue = profile.peer.isBlank() || profile.password.isBlank()
 
                     val dismissState = rememberDismissState(
                         confirmStateChange = { value ->
@@ -1431,7 +1383,6 @@ fun ProfilesTab(
                     )
 
                     val isCurrentDragged = draggedIndex != null && draggingList.getOrNull(draggedIndex!!)?.id == profile.id
-                    val translationY = if (isCurrentDragged) dragOffset else 0f
                     val scale = if (isCurrentDragged) 1.04f else 1.0f
                     val elevation = if (isCurrentDragged) 8.dp else 0.dp
 
@@ -1439,18 +1390,18 @@ fun ProfilesTab(
                     state = dismissState,
                     directions = setOf(DismissDirection.EndToStart),
                     modifier = Modifier
-                        .onGloballyPositioned { coords ->
-                            itemHeights = itemHeights + (profile.id to coords.size.height)
+                        .onSizeChanged { size ->
+                            itemHeights[profile.id] = size.height
                         }
                         .graphicsLayer {
-                            this.translationY = translationY
+                            this.translationY = if (isCurrentDragged) dragOffset else 0f
                             this.scaleX = scale
                             this.scaleY = scale
                             this.shadowElevation = elevation.toPx()
                             this.shape = RoundedCornerShape(28.dp)
                             this.clip = isCurrentDragged
                         }
-                        .pointerInput(profile.id) {
+                        .pointerInput(profile.id, sortByPing) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { offset ->
                                     if (sortByPing) {
@@ -1766,7 +1717,7 @@ fun ProfilesTab(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val warnings = mutableListOf<String>()
-                                if (effectiveHashes.isBlank()) warnings.add("хеш не указан")
+                                if (profile.peer.isBlank()) warnings.add("адрес не указан")
                                 if (profile.password.isBlank()) warnings.add("пароль не указан")
                                 Surface(
                                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
@@ -1783,20 +1734,20 @@ fun ProfilesTab(
                         }
                     }
                 }
-                }
             }
         }
-        if (profiles.isNotEmpty()) {
+        }
+        if (profiles.isNotEmpty()) item(key = "profiles-footer") {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "💡 Смахните профиль влево для удаления",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
             )
         }
     }
-}
         
     SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 92.dp))
 

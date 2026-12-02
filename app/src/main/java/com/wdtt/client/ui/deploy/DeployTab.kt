@@ -358,7 +358,7 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
             .padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -374,7 +374,7 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
                 )
             }
             Text(
-                "Управление сервером",
+                if (initialServerId == null) "Новый сервер" else "Сервер",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
@@ -411,7 +411,7 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${(animatedProgress * 100).toInt()}%",
+                        text = "${(deployProgress * 100).toInt()}%",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -601,33 +601,39 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
                 OutlinedTextField(
                     value = ip,
                     onValueChange = {
                         ip = it.filter { c -> !c.isWhitespace() }
                         persistDeployFields()
                     },
-                    label = { Text("IP / домен") },
+                    label = { Text("IP или домен VPS") },
                     placeholder = { Text("1.2.3.4") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     enabled = !isDeploying,
                 )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = login,
                     onValueChange = {
                         login = it.filter { c -> !c.isWhitespace() }
                         persistDeployFields()
                     },
-                    label = { Text("Логин") },
+                    label = { Text("SSH-логин") },
                     placeholder = { Text("root") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    enabled = !isDeploying,
+                )
+                OutlinedTextField(
+                    value = sshPort,
+                    onValueChange = { sshPort = it.filter(Char::isDigit).take(5); persistDeployFields() },
+                    label = { Text("SSH-порт") },
+                    singleLine = true,
+                    modifier = Modifier.weight(.7f),
                     shape = RoundedCornerShape(16.dp),
                     enabled = !isDeploying,
                 )
@@ -640,71 +646,12 @@ fun DeployScreen(initialServerId: String?, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.primary,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        if (sshUseKey && !isDeploying) {
-                            sshUseKey = false
-                            persistDeployFields()
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    enabled = !isDeploying,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (!sshUseKey) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        contentColor = if (!sshUseKey) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (!sshUseKey) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    )
-                ) {
-                    Text("Пароль", fontWeight = if (!sshUseKey) FontWeight.Bold else FontWeight.Medium)
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (!sshUseKey && !isDeploying) {
-                            sshUseKey = true
-                            persistDeployFields()
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    enabled = !isDeploying,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (sshUseKey) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        contentColor = if (sshUseKey) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (sshUseKey) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    )
-                ) {
-                    Text("SSH-ключ", fontWeight = if (sshUseKey) FontWeight.Bold else FontWeight.Medium)
-                }
-            }
+            ConnectionModeSwitch(
+                options = listOf(ConnectionModeOption("password", "Пароль"), ConnectionModeOption("key", "SSH-ключ")),
+                selected = if (sshUseKey) "key" else "password",
+                enabled = !isDeploying,
+                onSelect = { sshUseKey = it == "key"; persistDeployFields() },
+            )
 
             if (sshUseKey) {
                 Row(

@@ -1,8 +1,8 @@
 package com.wdtt.client
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,19 +10,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,12 +31,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.wdtt.client.ui.mrttGlass
 
 @Composable
 internal fun ConnectionHome(
@@ -49,15 +51,12 @@ internal fun ConnectionHome(
 ) {
     val context = LocalContext.current
     val peer by settingsStore.peer.collectAsStateWithLifecycle(initialValue = null)
-    val profileId by settingsStore.currentProfileId.collectAsStateWithLifecycle(initialValue = "")
+    val profileName by settingsStore.currentProfileName.collectAsStateWithLifecycle(initialValue = "")
     val running by TunnelManager.running.collectAsStateWithLifecycle()
     val starting by TunnelManager.isConnecting.collectAsStateWithLifecycle()
     val reconnecting by TunnelManager.isReconnecting.collectAsStateWithLifecycle()
-    val stats by TunnelManager.stats.collectAsStateWithLifecycle()
-    val traffic by TunnelManager.trafficRates.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val busy = starting || reconnecting
-    var showBinding by remember { mutableStateOf(false) }
     val action = when {
         running || busy -> "Отключить"
         peer.isNullOrBlank() -> "Выбрать профиль"
@@ -65,61 +64,79 @@ internal fun ConnectionHome(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            onClick = {
-                when {
-                    running || busy -> TunnelControl.stop(context)
-                    peer.isNullOrBlank() -> openProfiles()
-                    else -> MainActivity.currentActivity?.prepareVpnThen {
-                        onConnectRequested()
-                        TunnelControl.startFromSavedSettings(context)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val orbSize = minOf(270.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ConnectionOrb(running, busy, action, Modifier.size(orbSize)) {
+                    when {
+                        running || busy -> TunnelControl.stop(context)
+                        peer.isNullOrBlank() -> openProfiles()
+                        else -> MainActivity.currentActivity?.prepareVpnThen {
+                            onConnectRequested()
+                            TunnelControl.startFromSavedSettings(context)
+                        }
                     }
                 }
-            },
-            enabled = peer != null || running || busy,
-            shape = CircleShape,
-            color = if (running) colors.primary else colors.surface,
-            contentColor = if (running) colors.onPrimary else colors.primary,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-            modifier = Modifier.size(152.dp),
-        ) {
-            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(64.dp), strokeWidth = 2.dp)
+                Text(
+                    when {
+                        reconnecting -> "Переподключение"
+                        starting -> "Подключение"
+                        running -> "Подключено"
+                        else -> "Отключено"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (running || busy) colors.primary else colors.onSurfaceVariant,
+                )
+                if (running) {
+                    ConnectionUptime()
+                    TrafficChart()
                 }
-                Icon(Icons.Filled.PowerSettingsNew, contentDescription = action, modifier = Modifier.size(44.dp))
+                if (running || busy) {
+                    val workers by TunnelManager.activeWorkers.collectAsStateWithLifecycle()
+                    Text("Воркеров: $workers", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
             }
         }
-        Text(
-            when {
-                reconnecting -> "Переподключение…"
-                starting -> "Подключение…"
-                running -> "Подключено"
-                else -> "Отключено"
-            },
-            style = MaterialTheme.typography.titleLarge,
-        )
-        TextButton(onClick = openProfiles) { Text(peer.orEmpty().ifBlank { "Выбрать профиль" }) }
-        TextButton(onClick = { showBinding = true }, enabled = !running && !busy && profileId.isNotBlank() && !peer.isNullOrBlank()) {
-            Text("Серверная привязка VK / MAX")
-        }
-        if (running) {
-            TrafficChart(traffic)
-            Text(stats, color = colors.onSurfaceVariant)
+        val profileShape = RoundedCornerShape(24.dp)
+        Surface(onClick = openProfiles, modifier = Modifier.fillMaxWidth().mrttGlass(profileShape),
+            shape = profileShape, color = Color.Transparent) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text(profileName.ifBlank { "Профиль не выбран" }, style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(peer.orEmpty().ifBlank { "Нажмите, чтобы выбрать" }, style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
-    if (showBinding) BindingDialog(profileId, peer.orEmpty()) { showBinding = false }
 }
 
 @Composable
-private fun BindingDialog(profileId: String, peer: String, onClose: () -> Unit) {
+private fun ConnectionUptime() {
+    val since by TunnelManager.connectedSinceMs.collectAsStateWithLifecycle()
+    var seconds by remember(since) { mutableStateOf(0L) }
+    LaunchedEffect(since) {
+        while (since > 0) {
+            seconds = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
+            delay(1000)
+        }
+    }
+    Text(String.format(Locale.getDefault(), "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60),
+        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun BindingDialog(profileId: String, peer: String, initialProvider: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var provider by remember { mutableStateOf("vk") }
+    var provider by remember { mutableStateOf(initialProvider) }
     var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -185,7 +202,8 @@ private fun BindingDialog(profileId: String, peer: String, onClose: () -> Unit) 
 }
 
 @Composable
-private fun TrafficChart(samples: List<Pair<Long, Long>>) {
+private fun TrafficChart() {
+    val samples by TunnelManager.trafficRates.collectAsStateWithLifecycle()
     val (download, upload) = samples.lastOrNull() ?: (0L to 0L)
     val colors = MaterialTheme.colorScheme
     val downloadColor = colors.primary
