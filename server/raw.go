@@ -167,8 +167,9 @@ func createRawTUNFile(name string) (*os.File, error) {
 }
 
 func newRawRouter() (*rawRouter, error) {
-	runCmdSilent("ip", "link", "del", rawIfaceName)
-	time.Sleep(100 * time.Millisecond)
+	if _, err := net.InterfaceByName(rawIfaceName); err == nil {
+		return nil, fmt.Errorf("интерфейс %s уже существует", rawIfaceName)
+	}
 
 	tunFile, err := createRawTUNFile(rawIfaceName)
 	if err != nil {
@@ -187,9 +188,11 @@ func newRawRouter() (*rawRouter, error) {
 		}
 	}
 
-	if err := setupRawNAT(rawIfaceName); err != nil {
-		tunFile.Close()
-		return nil, err
+	if !noNAT {
+		if err := setupRawNAT(rawIfaceName); err != nil {
+			tunFile.Close()
+			return nil, err
+		}
 	}
 
 	r := &rawRouter{file: tunFile, sessions: make(map[string]*rawClientSessions)}

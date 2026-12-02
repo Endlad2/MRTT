@@ -1,9 +1,10 @@
 package main
 
+import "net/netip"
+
 const (
-	wgIfaceName           = "wdtt0"
-	wgServerAddr          = "10.66.66.1"
-	wgServerCIDR          = wgServerAddr + "/16"
+	defaultWGIface        = "wdtt0"
+	defaultWGCIDR         = "10.66.66.1/16"
 	defaultInternalWGPort = 56001
 	wgMTU                 = 1280
 	keepalive             = 25
@@ -23,3 +24,10 @@ const (
 )
 
 var dns = "8.8.8.8"
+
+var (
+	wgIfaceName     = defaultWGIface
+	wgServerCIDR    = defaultWGCIDR
+	managedWGSubnet netip.Prefix
+	noNAT           bool
+)

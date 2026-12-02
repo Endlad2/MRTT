@@ -8,8 +8,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/pion/dtls/v3"
 	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/device"
 )
 
@@ -38,7 +42,70 @@ func main() {
 	botToken := flag.String("bot-token", "", "Telegram Bot Token")
 	botTokenFile := flag.String("bot-token-file", "", "файл Telegram Bot Token")
 	dnsFlag := flag.String("dns", "8.8.8.8", "DNS серверы для клиентов")
+	iface := flag.String("iface", "", "имя WireGuard TUN (в режиме --instance: mrtt1)")
+	tunAddr := flag.String("tun-addr", "", "IPv4-адрес шлюза WireGuard в формате CIDR /24")
+	instance := flag.String("instance", "", "имя экземпляра под управлением панели")
+	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
+	noWeb := flag.Bool("no-web", false, "выключить HTTP API и HTTPS admin API")
+	desired := flag.String("desired", "", "путь к JSON со списком паролей панели")
+	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
+	explicitConfigDir := false
+	flag.Visit(func(f *flag.Flag) {
+		explicitConfigDir = explicitConfigDir || f.Name == "config-dir"
+	})
+	if *instance != "" {
+		if !instanceNamePattern.MatchString(*instance) || !noNAT || *listenRaw != "" {
+			log.Fatal("[CONFIG] --instance: имя [a-zA-Z0-9_-], требуется --no-nat, --listen-raw не поддерживается")
+		}
+		if !explicitConfigDir {
+			*configDir = filepath.Join(*configDir, "instances", *instance)
+		}
+		if *iface == "" {
+			*iface = "mrtt1"
+		}
+		if *tunAddr == "" {
+			*tunAddr = "10.66.67.1/24"
+		}
+	}
+	if err := configureWGNetwork(*iface, *tunAddr); err != nil {
+		log.Fatalf("[CONFIG] %v", err)
+	}
+	if *listenRaw != "" && wgIfaceName == rawIfaceName {
+		log.Fatal("[CONFIG] имена WireGuard и raw TUN должны различаться")
+	}
+	if err := os.MkdirAll(*configDir, 0700); err != nil {
+		log.Fatalf("[CONFIG] %v", err)
+	}
+	configLock, err := lockServerFile(filepath.Join(*configDir, ".server.lock"))
+	if err != nil {
+		log.Fatalf("[CONFIG] каталог конфигурации занят или недоступен: %v", err)
+	}
+	defer configLock.Close()
+	netNS, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		log.Fatalf("[CONFIG] network namespace: %v", err)
+	}
+	lockPrefix := filepath.Join("/run/lock", "qwdtt-"+netNS+"-")
+	ifaceLock, err := lockServerFile(lockPrefix + "tun-" + wgIfaceName)
+	if err != nil {
+		log.Fatalf("[CONFIG] интерфейс %s занят или недоступен: %v", wgIfaceName, err)
+	}
+	defer ifaceLock.Close()
+	if managedWGSubnet.IsValid() {
+		subnetLock, err := lockServerFile(lockPrefix + "subnet-" + managedWGSubnet.Masked().Addr().String())
+		if err != nil {
+			log.Fatalf("[CONFIG] подсеть %s занята или недоступна: %v", managedWGSubnet.Masked(), err)
+		}
+		defer subnetLock.Close()
+	}
+	if *listenRaw != "" {
+		rawLock, err := lockServerFile(lockPrefix + "tun-" + rawIfaceName)
+		if err != nil {
+			log.Fatalf("[CONFIG] raw-интерфейс %s занят или недоступен: %v", rawIfaceName, err)
+		}
+		defer rawLock.Close()
+	}
 	dns = *dnsFlag
 	mainPasswordValue, err := loadOptionalSecret(*mainPass, *mainPassFile)
 	if err != nil {
@@ -47,6 +114,18 @@ func main() {
 	botTokenValue, err := loadOptionalSecret(*botToken, *botTokenFile)
 	if err != nil {
 		log.Fatalf("[CONFIG] Telegram Bot Token: %v", err)
+	}
+	if *desired != "" && (!*noWeb || *listenRaw != "" || botTokenValue != "") {
+		log.Fatal("[CONFIG] --desired требует --no-web; несовместим с --listen-raw и Telegram-ботом")
+	}
+	if *desired != "" {
+		input, err := os.Stat(*desired)
+		if err != nil || !input.Mode().IsRegular() {
+			log.Fatal("[CONFIG] --desired должен указывать на существующий обычный файл")
+		}
+		if database, err := os.Stat(filepath.Join(*configDir, "passwords.json")); err == nil && os.SameFile(input, database) {
+			log.Fatal("[CONFIG] --desired и база passwords.json должны быть разными файлами")
+		}
 	}
 
 	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
@@ -60,32 +139,10 @@ func main() {
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	var wgDev *device.Device
-	go func() {
-		for s := range sig {
-			if s == syscall.SIGHUP {
-				log.Println("[SYS] Получен сигнал SIGHUP. Перезагрузка базы паролей...")
-				if wgDev == nil {
-					log.Println("[ERR] WireGuard еще не запущен, пропуск SIGHUP")
-					continue
-				}
-				if err := reloadDB(wgDev); err != nil {
-					log.Printf("[ERR] Ошибка перезагрузки базы паролей: %v", err)
-				} else {
-					log.Println("[SYS] База паролей успешно перезагружена! Активных ключей в памяти:", serverWrapKeys.Count())
-				}
-			} else {
-				cancel()
-				dbMutex.Lock()
-				flushRawDeviceTrafficLocked()
-				saveDB()
-				dbMutex.Unlock()
-				time.Sleep(2 * time.Second)
-				os.Exit(0)
-			}
-		}
-	}()
+	defer signal.Stop(sig)
 
 	initDB(*configDir, mainPasswordValue, *adminID, botTokenValue)
+	desiredState := desiredFile{path: *desired}
 
 	// Ключ диагностики (netdiag.go): без него сервер отвечает только на
 	// пробы ключом пароля. Не фатально — туннель работает и так.
@@ -107,7 +164,11 @@ func main() {
 		log.Fatalf("[WG] Ключи: %v", err)
 	}
 
-	enableBBR()
+	if !noNAT {
+		enableBBR()
+	} else {
+		natType = "настроен оператором"
+	}
 
 	wgDev, err = startUserspaceWG(keys, *wgPort)
 	if err != nil {
@@ -118,65 +179,112 @@ func main() {
 		log.Printf("[DB] Удалено истёкших паролей при старте: %d", removed)
 	}
 	syncPersistedPeersToWG(wgDev)
-	defer func() {
-		wgDev.Close()
-		runCmdSilent("ip", "link", "del", wgIfaceName)
+	defer wgDev.Close()
+	if *desired != "" {
+		if err := desiredState.reload(wgDev); err != nil {
+			log.Fatalf("[DESIRED] %v", err)
+		}
+	}
+
+	go func() {
+		var ticks <-chan time.Time
+		if *desired != "" {
+			ticker := time.NewTicker(3 * time.Second)
+			defer ticker.Stop()
+			ticks = ticker.C
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+				if err := desiredState.reload(wgDev); err != nil {
+					log.Printf("[DESIRED] %v", err)
+				}
+			case s := <-sig:
+				if s == syscall.SIGHUP {
+					var err error
+					if *desired != "" {
+						err = desiredState.reload(wgDev)
+					} else {
+						err = reloadDB(wgDev)
+					}
+					if err != nil {
+						log.Printf("[ERR] Ошибка перезагрузки паролей: %v", err)
+					}
+					continue
+				}
+				cancel()
+				dbMutex.Lock()
+				flushRawDeviceTrafficLocked()
+				saveDB()
+				dbMutex.Unlock()
+				time.Sleep(2 * time.Second)
+				os.Exit(0)
+			}
+		}
 	}()
 
 	go statsLoop(ctx, *configDir)
-	go expiredPasswordJanitor(ctx, wgDev)
+	expiryInterval := time.Hour
+	if *desired != "" {
+		expiryInterval = time.Minute
+	}
+	go expiredPasswordJanitor(ctx, wgDev, expiryInterval)
 	go botLoop(botTokenValue, *adminID, wgDev)
 
-	go func() {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/api/profile/challenge", handleAPIProfileChallenge)
-		mux.HandleFunc("/api/profile/status", handleAPIProfileStatus)
-		mux.HandleFunc("/api/profile/unbind", handleAPIProfileUnbind)
-
-		log.Printf("[API] Запуск HTTP API на %s (TCP)...", *listen)
-		server := &http.Server{
-			Addr:              *listen,
-			Handler:           http.MaxBytesHandler(mux, 64<<10),
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       10 * time.Second,
-			WriteTimeout:      10 * time.Second,
-			IdleTimeout:       30 * time.Second,
-			MaxHeaderBytes:    16 << 10,
-		}
-		if err := server.ListenAndServe(); err != nil {
-			log.Printf("[API] [ERR] Ошибка запуска HTTP API: %v", err)
-		}
-	}()
-
-	if *adminListen != "" {
-		tokenBytes, tokenErr := os.ReadFile(*adminTokenFile)
-		if tokenErr != nil || strings.TrimSpace(string(tokenBytes)) == "" {
-			log.Fatalf("[ADMIN API] токен: %v", tokenErr)
-		}
-		if *adminCert == "" || *adminKey == "" {
-			log.Fatal("[ADMIN API] нужны -admin-cert и -admin-key")
-		}
-		setAdminAPIToken(strings.TrimSpace(string(tokenBytes)))
+	if !*noWeb {
 		go func() {
 			mux := http.NewServeMux()
-			registerAdminAPIRoutes(mux)
+			mux.HandleFunc("/api/profile/challenge", handleAPIProfileChallenge)
+			mux.HandleFunc("/api/profile/status", handleAPIProfileStatus)
+			mux.HandleFunc("/api/profile/unbind", handleAPIProfileUnbind)
+
+			log.Printf("[API] Запуск HTTP API на %s (TCP)...", *listen)
 			server := &http.Server{
-				Addr:              *adminListen,
+				Addr:              *listen,
 				Handler:           http.MaxBytesHandler(mux, 64<<10),
 				ReadHeaderTimeout: 5 * time.Second,
 				ReadTimeout:       10 * time.Second,
 				WriteTimeout:      10 * time.Second,
 				IdleTimeout:       30 * time.Second,
 				MaxHeaderBytes:    16 << 10,
-				TLSConfig: &tls.Config{
-					MinVersion: tls.VersionTLS12,
-				},
 			}
-			log.Printf("[ADMIN API] HTTPS на %s", *adminListen)
-			if err := server.ListenAndServeTLS(*adminCert, *adminKey); err != nil {
-				log.Printf("[ADMIN API] [ERR] %v", err)
+			if err := server.ListenAndServe(); err != nil {
+				log.Printf("[API] [ERR] Ошибка запуска HTTP API: %v", err)
 			}
 		}()
+
+		if *adminListen != "" {
+			tokenBytes, tokenErr := os.ReadFile(*adminTokenFile)
+			if tokenErr != nil || strings.TrimSpace(string(tokenBytes)) == "" {
+				log.Fatalf("[ADMIN API] токен: %v", tokenErr)
+			}
+			if *adminCert == "" || *adminKey == "" {
+				log.Fatal("[ADMIN API] нужны -admin-cert и -admin-key")
+			}
+			setAdminAPIToken(strings.TrimSpace(string(tokenBytes)))
+			go func() {
+				mux := http.NewServeMux()
+				registerAdminAPIRoutes(mux)
+				server := &http.Server{
+					Addr:              *adminListen,
+					Handler:           http.MaxBytesHandler(mux, 64<<10),
+					ReadHeaderTimeout: 5 * time.Second,
+					ReadTimeout:       10 * time.Second,
+					WriteTimeout:      10 * time.Second,
+					IdleTimeout:       30 * time.Second,
+					MaxHeaderBytes:    16 << 10,
+					TLSConfig: &tls.Config{
+						MinVersion: tls.VersionTLS12,
+					},
+				}
+				log.Printf("[ADMIN API] HTTPS на %s", *adminListen)
+				if err := server.ListenAndServeTLS(*adminCert, *adminKey); err != nil {
+					log.Printf("[ADMIN API] [ERR] %v", err)
+				}
+			}()
+		}
 	}
 
 	addr, _ := net.ResolveUDPAddr("udp", *listen)
@@ -184,7 +292,7 @@ func main() {
 	if certErr != nil {
 		log.Fatalf("[DTLS] Не удалось создать сертификат: %v", certErr)
 	}
-	if serverWrapKeys.Count() == 0 {
+	if serverWrapKeys.Count() == 0 && *desired == "" {
 		log.Fatalf("[WRAP] нет активных паролей для WRAP")
 	}
 
@@ -306,4 +414,40 @@ func main() {
 			handleConn(ctx, c, wgEndpoint, wgDev, keys)
 		}(dtlsConn)
 	}
+}
+
+var instanceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var ifaceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,15}$`)
+
+func configureWGNetwork(iface, cidr string) error {
+	if iface != "" {
+		if !ifaceNamePattern.MatchString(iface) {
+			return fmt.Errorf("недопустимое имя интерфейса %q", iface)
+		}
+		wgIfaceName = iface
+	}
+	if cidr == "" {
+		return nil
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || !prefix.Addr().Is4() || prefix.Bits() != 24 ||
+		prefix.Addr().As4()[3] == 0 || prefix.Addr().As4()[3] == 255 {
+		return fmt.Errorf("--tun-addr: нужен адрес хоста IPv4 в подсети /24")
+	}
+	wgServerCIDR = prefix.String()
+	managedWGSubnet = prefix
+	return nil
+}
+
+func lockServerFile(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }

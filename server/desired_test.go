@@ -1,0 +1,68 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDesiredReloadKeepsLocalBindingsAndRejectsUnsupportedRouting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "desired.json")
+	oldDB, oldDBFile, oldKeys := db, dbFile, serverWrapKeys
+	t.Cleanup(func() { db, dbFile, serverWrapKeys = oldDB, oldDBFile, oldKeys })
+	dbFile = filepath.Join(dir, "passwords.json")
+	serverWrapKeys = newWrapKeyStore()
+	db = &Database{
+		Passwords: map[string]*PasswordEntry{
+			"existing": {DeviceID: "device1", UpBytes: 123},
+			"obsolete": {DeviceID: "device2"},
+		},
+		Devices: map[string]*ClientDevice{
+			"device1": {OwnerID: wrapKeyID("existing")},
+			"device2": {OwnerID: wrapKeyID("obsolete")},
+		},
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"passwords":[{"password":"existing","name":"new label"}]}`)
+	file := desiredFile{path: path}
+	if err := file.reload(nil); err != nil {
+		t.Fatal(err)
+	}
+	entry := db.Passwords["existing"]
+	if entry.Label != "new label" || entry.DeviceID != "device1" || entry.UpBytes != 123 {
+		t.Fatalf("unexpected entry: %+v", entry)
+	}
+	if len(db.Passwords) != 1 || len(db.Devices) != 1 || db.Devices["device1"] == nil {
+		t.Fatal("removed password or its old device is still present")
+	}
+	write(`{"passwords":[],"app_routing":{"apps_mode":"only","packages":["com.example"]}}`)
+	if err := file.reload(nil); err == nil || db.Passwords["existing"] != entry {
+		t.Fatal("unsupported routing must fail without replacing live passwords")
+	}
+}
+
+func TestManagedWGTunAddressPool(t *testing.T) {
+	oldSubnet, oldCIDR, oldIface, oldDB := managedWGSubnet, wgServerCIDR, wgIfaceName, db
+	t.Cleanup(func() {
+		managedWGSubnet, wgServerCIDR, wgIfaceName, db = oldSubnet, oldCIDR, oldIface, oldDB
+	})
+	if err := configureWGNetwork("mrtt-test", "10.66.80.1/24"); err != nil {
+		t.Fatal(err)
+	}
+	db = &Database{Devices: map[string]*ClientDevice{"device1": {IP: "10.66.80.2"}}}
+	if got := getNextIP(); got != "10.66.80.3" {
+		t.Fatalf("next IP: %s", got)
+	}
+	if err := validateManagedWGDevices(map[string]*ClientDevice{"device2": {IP: "10.66.81.42"}}); err == nil {
+		t.Fatal("IP outside the tunnel pool was accepted")
+	}
+	if err := configureWGNetwork("", "10.66.80.255/24"); err == nil {
+		t.Fatal("broadcast address was accepted")
+	}
+}

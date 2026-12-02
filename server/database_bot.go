@@ -13,6 +13,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -526,6 +527,9 @@ func reloadDB(wgDev *device.Device) error {
 	if err := json.Unmarshal(data, newDB); err != nil {
 		return fmt.Errorf("parse db json: %w", err)
 	}
+	if err := validateManagedWGDevices(newDB.Devices); err != nil {
+		return err
+	}
 
 	newDB.MainPassword = oldDB.MainPassword
 	newDB.AdminID = oldDB.AdminID
@@ -582,6 +586,9 @@ func initDB(dir, mainPass, adminID, botToken string) {
 	if db.Devices == nil {
 		db.Devices = make(map[string]*ClientDevice)
 	}
+	if err := validateManagedWGDevices(db.Devices); err != nil {
+		log.Fatalf("[DB] %v", err)
+	}
 	db.MainPassword = mainPass
 	db.AdminID = adminID
 	db.BotToken = botToken
@@ -594,7 +601,11 @@ func initDB(dir, mainPass, adminID, botToken string) {
 }
 
 func saveDB() error {
-	data, err := json.MarshalIndent(db, "", "  ")
+	return saveDatabase(db)
+}
+
+func saveDatabase(database *Database) error {
+	data, err := json.MarshalIndent(database, "", "  ")
 	if err != nil {
 		log.Printf("[DB] Ошибка сериализации: %v", err)
 		return err
@@ -648,6 +659,15 @@ func getNextIP() string {
 	for _, dev := range db.Devices {
 		used[dev.IP] = true
 	}
+	if managedWGSubnet.IsValid() {
+		subnet := managedWGSubnet.Masked()
+		for ip := subnet.Addr().Next(); subnet.Contains(ip) && ip.As4()[3] != 255; ip = ip.Next() {
+			if ip != managedWGSubnet.Addr() && !used[ip.String()] {
+				return ip.String()
+			}
+		}
+		return ""
+	}
 	for b3 := 0; b3 <= 255; b3++ {
 		for b4 := 1; b4 <= 254; b4++ {
 			ip := fmt.Sprintf("10.66.%d.%d", b3, b4)
@@ -660,6 +680,31 @@ func getNextIP() string {
 		}
 	}
 	return ""
+}
+
+func validateManagedWGDevices(devices map[string]*ClientDevice) error {
+	if !managedWGSubnet.IsValid() {
+		return nil
+	}
+	addresses := make(map[netip.Addr]bool)
+	for _, dev := range devices {
+		if dev == nil {
+			return errors.New("пустая запись устройства")
+		}
+		if dev.IP == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(dev.IP)
+		if err != nil || !managedWGSubnet.Contains(ip) || ip == managedWGSubnet.Addr() ||
+			ip.As4()[3] == 0 || ip.As4()[3] == 255 {
+			return errors.New("база содержит адрес устройства вне пула --tun-addr")
+		}
+		if addresses[ip] {
+			return errors.New("одно значение IP назначено нескольким устройствам")
+		}
+		addresses[ip] = true
+	}
+	return nil
 }
 
 func getNextRawIP() string {
@@ -1307,8 +1352,8 @@ func cleanupExpiredPasswords(wgDev *device.Device) int {
 	return removed
 }
 
-func expiredPasswordJanitor(ctx context.Context, wgDev *device.Device) {
-	ticker := time.NewTicker(1 * time.Hour)
+func expiredPasswordJanitor(ctx context.Context, wgDev *device.Device, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

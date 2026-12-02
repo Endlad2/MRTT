@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 	"log"
+	"net"
 	"strings"
-	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -61,8 +61,9 @@ func (b *loopbackOnlyBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 }
 
 func startUserspaceWG(keys *wgKeys, wgPort int) (*device.Device, error) {
-	runCmdSilent("ip", "link", "del", wgIfaceName)
-	time.Sleep(100 * time.Millisecond)
+	if _, err := net.InterfaceByName(wgIfaceName); err == nil {
+		return nil, fmt.Errorf("интерфейс %s уже существует", wgIfaceName)
+	}
 
 	tunDev, err := tun.CreateTUN(wgIfaceName, wgMTU)
 	if err != nil {
@@ -116,9 +117,11 @@ func startUserspaceWG(keys *wgKeys, wgPort int) (*device.Device, error) {
 		return nil, err
 	}
 
-	if err := setupFullConeNAT(ifaceName); err != nil {
-		dev.Close()
-		return nil, err
+	if !noNAT {
+		if err := setupFullConeNAT(ifaceName); err != nil {
+			dev.Close()
+			return nil, err
+		}
 	}
 
 	go func() {

@@ -31,8 +31,9 @@ func trackCredentialConnection(password, deviceID string, conn net.Conn) func() 
 	credentialConnections.Unlock()
 	return func() {
 		credentialConnections.Lock()
-		delete(connections, conn)
-		if len(connections) == 0 {
+		current := credentialConnections.items[ownerID]
+		delete(current, conn)
+		if len(current) == 0 {
 			delete(credentialConnections.items, ownerID)
 		}
 		credentialConnections.Unlock()
@@ -161,6 +162,14 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		isMainPass := password != "" && password == db.MainPassword
 		entry, isGenPass := db.Passwords[password]
 		valid := isMainPass || (isGenPass && !isPasswordExpired(entry))
+		if valid {
+			owner, consistent := deviceOwnerIDLocked(deviceID)
+			if !consistent || (owner != "" && owner != wrapKeyID(password)) {
+				dbMutex.Unlock()
+				clientConn.Write([]byte("DENIED:device_mismatch"))
+				return
+			}
+		}
 
 		if valid && isGenPass && entry.IsDeactivated {
 			clientConn.Write([]byte("DENIED:deactivated"))
@@ -282,7 +291,15 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 	if authenticatedPassword == "" {
 		return
 	}
+	dbMutex.Lock()
+	isMainPass := authenticatedPassword == db.MainPassword
+	entry := db.Passwords[authenticatedPassword]
+	if !isMainPass && (isPasswordExpired(entry) || entry.IsDeactivated || !passwordEntryHasDevice(entry, connDeviceID)) {
+		dbMutex.Unlock()
+		return
+	}
 	untrackCredential := trackCredentialConnection(authenticatedPassword, connDeviceID, clientConn)
+	dbMutex.Unlock()
 	defer untrackCredential()
 
 	if firstStr == "READY" {
