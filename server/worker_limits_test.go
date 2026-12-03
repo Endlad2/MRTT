@@ -28,6 +28,12 @@ func TestWorkerLimitTakesTheSmallerOfAccountAndConfig(t *testing.T) {
 		limits.limitFor(wrapKeyID("p3"), "vk", "vk-owner") != maxBindingWorkers {
 		t.Fatal("unexpected effective limits")
 	}
+	if _, err := manageWorkerLimits(path, strings.NewReader(`{"op":"default","password":"p2","provider":"max"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := manageWorkerLimits(path, strings.NewReader(`{"op":"get","passwords":["p1","p2"]}`)); got.(map[string]any)["defaults"].([]string)[1] != "max" {
+		t.Fatal("default service not stored")
+	}
 	if _, err := manageWorkerLimits(path, strings.NewReader(`{"op":"config","password":"p1","provider":"max","workers":101}`)); err == nil {
 		t.Fatal("accepted a limit above the maximum")
 	}

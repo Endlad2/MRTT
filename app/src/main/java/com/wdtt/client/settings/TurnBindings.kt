@@ -159,7 +159,10 @@ internal class TurnBindings(context: Context) {
         if (saved?.serverSelected == true) {
             return checkNotNull(saved.grants.firstOrNull { it.provider == provider }) {
                 "В этом профиле нет серверного доступа ${provider.uppercase()}."
-            }.also { requirePeer(it, peer) }
+            }.also {
+                requirePeer(it, peer)
+                check(it.hasDnsTunnel) { "Серверная привязка работает через MDTT. Попросите у владельца сервера новую ссылку на конфиг." }
+            }
         }
         return if (provider == "max" && PersonalMax(app).group() == null) ownMax(profileId, peer) else null
     }
@@ -210,6 +213,19 @@ internal class TurnBindings(context: Context) {
         if (useServer) requirePeer(saved.active, peer)
         profiles.updateBinding(profileId, secrets.encrypt(saved.copy(serverSelected = useServer).encode()))
         return true
+    }
+
+    /**
+     * Первый импорт ссылки с MDTT: сервис по умолчанию из ссылки и серверная привязка.
+     * Уже настроенную привязку не трогает: выбор пользователя главнее.
+     */
+    suspend fun adoptServerAccess(profileId: String) {
+        val profile = profiles.getProfileOnce(profileId) ?: return
+        val access = runCatching { JSONObject(profile.serverAccess) }.getOrNull() ?: return
+        if (access.optString("dk").isBlank() || profiles.encryptedBinding(profileId) != null) return
+        access.optString("prov").takeIf { it == "vk" || it == "max" }?.let { settings.saveTransportProvider(profileId, it) }
+        val options = derivedOptions(profileId, profile.peer) ?: return
+        profiles.updateBinding(profileId, secrets.encrypt(options.copy(serverSelected = true).encode()))
     }
 
     /** Новый домен MDTT от сервера: в данных доступа конфига и в сохранённой привязке. */

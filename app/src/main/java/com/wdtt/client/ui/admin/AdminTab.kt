@@ -288,6 +288,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ProviderAccountFields(server, emptyMap(), "vk", true, {}, {}, manage = true)
+                        ApplyAccountsToAllCard(server, passwords.filter { it.password != server.adminPassword }) { refresh() }
                     }
                 } else {
                 val subscriptionsShown = if (embedded) section == 1 else subscriptionsSelected
@@ -440,6 +441,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                 try {
                                     if (accounts.isNotEmpty()) bindConfigAccounts(context, server, accounts, lifetime, entry.password)
                                     if (exit.isNotEmpty()) setConfigExit(context, server, entry.password, exit)
+                                    setConfigDefaultProvider(context, server, entry.password, provider)
                                     for ((provider, workers) in limits) setConfigWorkerLimit(context, server, entry.password, provider, workers)
                                 } catch (e: Exception) {
                                     withContext(kotlinx.coroutines.NonCancellable) {
@@ -472,6 +474,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             exits = exitState.exits,
             initialExit = exitState.configs[entry.password].orEmpty(),
             initialLimits = workerLimits.configs[entry.password].orEmpty(),
+            initialDefault = workerLimits.defaults[entry.password].orEmpty(),
             onDismiss = { editEntry = null },
             onSubmit = { label, days, maxDevices, accounts, provider, exit, limits ->
                 saving = true
@@ -497,6 +500,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                             bindConfigAccounts(context, server, accounts, days ?: remaining, entry.password)
                         }
                         if (exit != exitState.configs[entry.password].orEmpty()) setConfigExit(context, server, entry.password, exit)
+                        if (provider != workerLimits.defaults[entry.password]) setConfigDefaultProvider(context, server, entry.password, provider)
                         val previousLimits = workerLimits.configs[entry.password].orEmpty()
                         for ((provider, workers) in limits) if (workers != (previousLimits[provider] ?: 0)) {
                             setConfigWorkerLimit(context, server, entry.password, provider, workers)
@@ -520,7 +524,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             port = serverPort,
             peerPort = if (server.manualPortsEnabled) server.dtlsPort else 56000,
             adminPassword = deployMainPassword,
-            access = serverAccessJson(server),
+            access = serverAccessJson(server, workerLimits.defaults[entry.password]),
             onDismiss = { detailsEntry = null },
             onEntryUpdated = { updated ->
                 detailsEntry = updated
@@ -601,16 +605,6 @@ private fun AdminPasswordCard(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
-                Text(
-                    if (accounts.isEmpty()) "Без серверной привязки"
-                    else accounts.entries.sortedBy { it.key }.joinToString(" · ") { (provider, id) -> "${provider.uppercase()}: $id" },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "Выход: $exit · Потоки: VK ${limits["vk"]?.takeIf { it > 0 } ?: "без лимита"}, " +
-                        "MAX ${limits["max"]?.takeIf { it > 0 } ?: "без лимита"}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Switch(checked = !entry.isDeactivated, onCheckedChange = { onToggleActive() }, enabled = !isBusy,
                 modifier = Modifier.semantics { contentDescription = "Доступ к конфигу" })
@@ -622,6 +616,16 @@ private fun AdminPasswordCard(
             }
         }
 
+        // Настройки конфига отдельными строками на всю ширину: ничего не обрезается.
+        Row(Modifier.fillMaxWidth()) {
+            InfoStat(label = "Аккаунт VK", value = accounts["vk"] ?: "нет", modifier = Modifier.weight(1f))
+            InfoStat(label = "Аккаунт MAX", value = accounts["max"] ?: "нет", modifier = Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth()) {
+            InfoStat(label = "Выход", value = exit, modifier = Modifier.weight(1f))
+            InfoStat(label = "Потоки VK / MAX", value = "${limits["vk"]?.takeIf { it > 0 } ?: 100} / ${limits["max"]?.takeIf { it > 0 } ?: 100}",
+                modifier = Modifier.weight(1f))
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -695,6 +699,7 @@ private fun PasswordFormSheet(
     exits: List<ServerExit> = emptyList(),
     initialExit: String = "",
     initialLimits: Map<String, Int> = emptyMap(),
+    initialDefault: String = "",
     onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String, exit: String,
         limits: Map<String, Int>) -> Unit,
 ) {
@@ -707,7 +712,9 @@ private fun PasswordFormSheet(
     }
 
     var accounts by remember(initialAccounts) { mutableStateOf(initialAccounts) }
-    var provider by remember(initialAccounts) { mutableStateOf(initialAccounts.keys.firstOrNull() ?: "vk") }
+    var provider by remember(initialAccounts, initialDefault) {
+        mutableStateOf(initialDefault.ifBlank { initialAccounts.keys.firstOrNull() ?: "vk" })
+    }
     var exit by remember(initialExit) { mutableStateOf(initialExit) }
     var limits by remember(initialLimits) { mutableStateOf(initialLimits) }
     ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, sheetState = sheetState) {
@@ -763,7 +770,7 @@ private fun PasswordFormSheet(
             }
 
             if (server != null) {
-                ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+                AccountSlots(server, accounts, provider, !saving, { accounts = it }, { provider = it })
                 MrttChoice("Выходной IP", exit, listOf("" to "Как на сервере", EXIT_DIRECT to "Этот сервер") +
                     exits.map { it.id to it.name }, !saving) { exit = it }
                 // Не больше лимита аккаунта: сервер всё равно выдаст меньшее из двух.
@@ -963,9 +970,10 @@ internal fun accessProfileLink(entry: AdminApiClient.AdminPassword, host: String
  * Что кладётся в ссылку конфига, чтобы получать TURN без прямой связи с VPS:
  * отпечаток сертификата API и параметры DNS-туннеля, если он установлен.
  */
-internal fun serverAccessJson(server: ManagedServer): String {
+internal fun serverAccessJson(server: ManagedServer, provider: String? = null): String {
     if (server.adminCertPin.isBlank()) return ""
     val access = org.json.JSONObject().put("pin", server.adminCertPin)
+    if (provider == "vk" || provider == "max") access.put("prov", provider)
     if (server.dnsDomain.isNotBlank() && server.dnsKey.isNotBlank()) access.put("dns", server.dnsDomain).put("dk", server.dnsKey)
     return access.toString()
 }
@@ -1009,6 +1017,38 @@ internal fun exitLabel(state: ExitState, password: String): String {
     val own = state.configs[password].orEmpty()
     val chosen = if (state.priority == EXIT_PRIORITY_CONFIG) own.ifEmpty { state.defaultExit }
         else state.defaultExit.ifEmpty { own }
-    val exit = state.exits.firstOrNull { it.id == chosen } ?: return "этот сервер"
-    return "каскад через ${exit.name}"
+    val exit = state.exits.firstOrNull { it.id == chosen } ?: return "Этот сервер"
+    return "Через ${exit.name}"
+}
+
+/** Один выбор аккаунтов VK/MAX и сервиса по умолчанию для всех конфигов сервера сразу. */
+@Composable
+private fun ApplyAccountsToAllCard(server: ManagedServer, configs: List<AdminApiClient.AdminPassword>, onApplied: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var accounts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var provider by remember { mutableStateOf("vk") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    AppSectionCard(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Для всех конфигов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        AccountSlots(server, accounts, provider, !busy, { accounts = it }, { provider = it })
+        Button(enabled = !busy && configs.isNotEmpty(), shape = CircleShape, modifier = Modifier.fillMaxWidth(), onClick = {
+            busy = true
+            scope.launch {
+                message = try {
+                    for (entry in configs) {
+                        val days = ((entry.expiresAt - System.currentTimeMillis() / 1000 + 86_399) / 86_400).coerceIn(1, 365).toInt()
+                        bindConfigAccounts(context, server, accounts, days, entry.password)
+                        setConfigDefaultProvider(context, server, entry.password, provider)
+                    }
+                    onApplied()
+                    "Применено к конфигам: ${configs.size}"
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { "Не удалось применить. Проверьте SSH и обновите MRTT на сервере." }
+                finally { busy = false }
+            }
+        }) { Text(if (busy) "Применяем…" else "Применить ко всем конфигам") }
+        if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+    }
 }

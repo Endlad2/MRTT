@@ -84,7 +84,7 @@ func loadTurnBinding(peer string, networkDNS []string) (*turnBinding, error) {
 	if dns != nil {
 		if os.Getenv("MRTT_BINDING_PIN") == "" {
 			// Without the pinned certificate nothing proves the DNS path ends at our server.
-			return nil, errors.New("для DNS-туннеля в профиле нет отпечатка сертификата сервера")
+			return nil, errors.New("для MDTT в профиле нет отпечатка сертификата сервера")
 		}
 		client.Timeout = 90 * time.Second // the first request also waits for the DNS session
 	}
@@ -120,7 +120,7 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	resp, err := b.client.Do(req)
 	if err != nil {
 		if b.dns != nil {
-			return "", "", nil, errors.New("сервер привязки не ответил через DNS-туннель или не прошёл проверку TLS")
+			return "", "", nil, errors.New("сервер не выдал TURN через MDTT или не прошёл проверку TLS")
 		}
 		return "", "", nil, errors.New("сервер привязки TURN недоступен или не прошёл проверку TLS")
 	}

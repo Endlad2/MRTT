@@ -423,6 +423,10 @@ object TunnelManager {
                     ?: requestedWorkers.coerceIn(1, if (personalMax) PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS)
                 updateLog("config_info", binding?.let { "${it.label}, потоков=$totalWorkers" }
                     ?: "Аккаунт ${if (personalMax) "MAX" else "VK"}, потоков=$totalWorkers", 1)
+                if (binding?.hasDnsTunnel == true) {
+                    updateLog("mdtt", "[MDTT] Получение TURN через MDTT", 1, false)
+                    connectionPipeline.update { it.copy(credsLabel = "MDTT") }
+                }
 
 
                 // CRITICAL FIX: Use nativeLibraryDir with extractNativeLibs="true"
@@ -537,7 +541,7 @@ object TunnelManager {
                         rawTunSockName = TunFdBridge.newSocketName()
                         cmd.add("-tun-fd-sock")
                         cmd.add(TunFdBridge.goSockPath(rawTunSockName))
-                        updateLog("conn_mode", "[СЕТЬ] Режим: VPN (raw-IP, без WireGuard)", 1, false)
+                        updateLog("conn_mode", "[СЕТЬ] Режим: VPN", 1, false)
                     }
                     mode == SettingsStore.CONNECTION_MODE_VPN -> {
                         cmd.add("vpn")

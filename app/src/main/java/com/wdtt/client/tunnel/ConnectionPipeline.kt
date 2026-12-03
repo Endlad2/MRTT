@@ -68,6 +68,8 @@ data class ConnectionPipelineState(
      * мгновенно "проскакивал", что вводило в заблуждение.
      */
     val dtlsUsed: Boolean = true,
+    /** Подпись шага получения TURN: «MDTT» при серверной привязке, иначе «VK». */
+    val credsLabel: String? = null,
 ) {
     fun finalTransportStep(): ConnectionStep = when (transportKind) {
         ConnectionTransportKind.VPN -> ConnectionStep.VPN
@@ -130,7 +132,7 @@ fun ConnectionPipelineCard(
                     }
 
                     PipelineNode(
-                        label = step.label,
+                        label = if (step == ConnectionStep.VK) state.credsLabel ?: step.label else step.label,
                         visual = visual,
                         doneColor = doneColor,
                         currentColor = currentColor,

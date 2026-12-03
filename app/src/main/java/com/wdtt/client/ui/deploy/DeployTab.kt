@@ -576,7 +576,7 @@ private suspend fun performDeploy(
             TunnelManager.addDeploySuccessLog("Деплой успешно завершен. Сервис активен.")
             val dnsKey = Regex("""WDTT_DNS_KEY\|([0-9a-f]{32})""").find(output)?.groupValues?.get(1).orEmpty()
             val dnsError = Regex("""WDTT_DNS_ERROR\|(.{1,200})""").find(output)?.groupValues?.get(1).orEmpty()
-            if (dnsError.isNotBlank()) TunnelManager.addDeployErrorLog("DNS-туннель MDTT не установлен: $dnsError")
+            if (dnsError.isNotBlank()) TunnelManager.addDeployErrorLog("MDTT не установлен: $dnsError")
             return@withContext DeployResult(true, adminApiToken, certPin, dnsKey = dnsKey, dnsError = dnsError)
         } else if (output.contains("CreateTUN") && output.contains("operation not permitted")) {
             DeployManager.writeError("Server cannot create TUN: operation not permitted")

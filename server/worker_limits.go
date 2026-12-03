@@ -20,6 +20,7 @@ const maxBindingWorkers = 100
 type workerLimits struct {
 	Accounts map[string]int            `json:"accounts"` // account ID -> workers
 	Configs  map[string]map[string]int `json:"configs"`  // password ID -> provider -> workers
+	Defaults map[string]string         `json:"defaults"` // password ID -> service the config link selects
 }
 
 var workerLimitsFile string
@@ -36,7 +37,7 @@ func (l workerLimits) limitFor(passwordID, provider, account string) int {
 }
 
 func readWorkerLimits(path string) (workerLimits, error) {
-	limits := workerLimits{Accounts: map[string]int{}, Configs: map[string]map[string]int{}}
+	limits := workerLimits{Accounts: map[string]int{}, Configs: map[string]map[string]int{}, Defaults: map[string]string{}}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) || path == "" {
 		return limits, nil
@@ -49,6 +50,9 @@ func readWorkerLimits(path string) (workerLimits, error) {
 	}
 	if limits.Configs == nil {
 		limits.Configs = map[string]map[string]int{}
+	}
+	if limits.Defaults == nil {
+		limits.Defaults = map[string]string{}
 	}
 	return limits, nil
 }
@@ -109,7 +113,16 @@ func manageWorkerLimits(path string, input io.Reader) (any, error) {
 				configs[i] = map[string]int{}
 			}
 		}
-		return map[string]any{"accounts": limits.Accounts, "configs": configs, "max": maxBindingWorkers}, nil
+		defaults := make([]string, len(request.Passwords))
+		for i, password := range request.Passwords {
+			defaults[i] = limits.Defaults[wrapKeyID(password)]
+		}
+		return map[string]any{"accounts": limits.Accounts, "configs": configs, "defaults": defaults, "max": maxBindingWorkers}, nil
+	case "default":
+		if request.Password == "" || len(request.Password) > 256 || (request.Provider != "vk" && request.Provider != "max") {
+			return nil, errors.New("invalid default service")
+		}
+		limits.Defaults[wrapKeyID(request.Password)] = request.Provider
 	case "account":
 		if !maxAccountID.MatchString(request.Account) {
 			return nil, errors.New("invalid account ID")

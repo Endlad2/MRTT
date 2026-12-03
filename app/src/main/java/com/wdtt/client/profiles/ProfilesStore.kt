@@ -377,6 +377,8 @@ class ProfilesStore(context: Context) {
             // Пустое значение не стирает сохранённое: формы правки профиля его не знают.
             if (profile.serverAccess.isNotBlank()) prefs[serverAccessKey(profile.id)] = secureStore.encrypt(profile.serverAccess)
         }
+        // Ссылка с MDTT: сразу сервис по умолчанию и серверная привязка, без ручной настройки.
+        if (profile.serverAccess.isNotBlank()) runCatching { TurnBindings(appContext).adoptServerAccess(profile.id) }
     }
 
     suspend fun saveGroup(group: ProfileGroup) = withContext(Dispatchers.IO) {

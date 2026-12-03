@@ -99,7 +99,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             try {
                                 val link = withContext(Dispatchers.IO) {
                                     val links = members.map { entry ->
-                                        entry.label to accessProfileLink(entry, server.ip, port, serverAccessJson(server))
+                                        entry.label to accessProfileLink(entry, server.ip, port, serverAccessJson(server, limits.defaults[entry.password]))
                                     }
                                     LegacyMrttLink.shareSubscription(subscription.name, links)
                                 }
@@ -127,7 +127,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
             MrttDialog(onDismissRequest = { if (!saving) editing = null }, title = { Text("Подписка MRTT") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it.take(100) }, label = { Text("Название") }, singleLine = true)
-                    ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+                    AccountSlots(server, accounts, provider, !saving, { accounts = it }, { provider = it })
                     WorkerLimitSlider("Потоки VK", vkWorkers, !saving) { vkWorkers = it }
                     WorkerLimitSlider("Потоки MAX", maxWorkers, !saving) { maxWorkers = it }
                     for (profile in profiles) {
@@ -142,10 +142,10 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
                 }
             }, confirmButton = {
-                Button(enabled = !saving && name.isNotBlank() && accounts.isNotEmpty() && profiles.any { it.password in members }, onClick = {
+                Button(enabled = !saving && name.isNotBlank() && profiles.any { it.password in members }, onClick = {
                     val chosen = profiles.filter { it.password in members }
                     val selection = accounts
-                    val active = provider.takeIf { it in selection } ?: selection.keys.first()
+                    val active = provider
                     val title = name.trim()
                     val previous = subscriptions.orEmpty()
                     saving = true
@@ -160,7 +160,8 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                                         bindConfigAccounts(context, server, selection, days, entry.password)
                                     }
                                     val port = if (server.manualPortsEnabled) server.dtlsPort else 56000
-                                    links[entry.password] = accessProfileLink(entry, server.ip, port, serverAccessJson(server))
+                                    if (limits.defaults[entry.password] != active) setConfigDefaultProvider(context, server, entry.password, active)
+                                    links[entry.password] = accessProfileLink(entry, server.ip, port, serverAccessJson(server, active))
                                     val current = limits.configs[entry.password].orEmpty()
                                     for ((name, workers) in listOf("vk" to vkWorkers, "max" to maxWorkers)) {
                                         if (workers != (current[name] ?: 0)) setConfigWorkerLimit(context, server, entry.password, name, workers)

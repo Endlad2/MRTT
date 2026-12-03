@@ -63,6 +63,13 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
     var vkSignedIn by remember { mutableStateOf(false) }
     var vkId by remember { mutableStateOf<String?>(null) }
     var showMaxAuth by remember { mutableStateOf(false) }
+    // Серверная привязка идёт только через MDTT: без него в ссылке конфига она недоступна.
+    val hasMdtt by produceState(false, profileId) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { org.json.JSONObject(profiles.getProfileOnce(profileId)?.serverAccess.orEmpty()).optString("dk").isNotBlank() }
+                .getOrDefault(false)
+        }
+    }
     val maxGroup by produceState<String?>(null, revision) {
         value = withContext(Dispatchers.IO) { runCatching { PersonalMax(context).group() }.getOrNull() }
     }
@@ -100,7 +107,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
             ConnectionModeSwitch(
                 options = listOf(
                     ConnectionModeOption("own", "Свой аккаунт"),
-                    ConnectionModeOption("server", "Серверная привязка", enabled = ready),
+                    ConnectionModeOption("server", "Серверная привязка", enabled = ready && hasMdtt),
                 ),
                 selected = if (serverSelected) "server" else "own",
                 enabled = enabled && bindingResult != null,
@@ -117,6 +124,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 },
             )
             val warning = when {
+                ready && !hasMdtt -> "Серверная привязка работает через MDTT. Попросите у владельца сервера новую ссылку на конфиг."
                 bindingResult?.isFailure == true -> "Не удалось прочитать привязку. Импортируйте ссылку повторно."
                 serverSelected && !bindingMatches -> "Серверный доступ выдан на другой адрес или порт."
                 binding == null && serverSelected -> "В ссылке нет привязки ${provider.uppercase()}."
@@ -353,7 +361,7 @@ private fun MdttDnsChoice(store: SettingsStore, enabled: Boolean) {
         "cloudflare" to "Cloudflare", "custom" to "Свой"), enabled) {
         if (it == "custom") editing = true else scope.launch { store.saveMdttDns(it) }
     }
-    Text("TURN приходит через DNS-туннель MDTT. «Оператор» — DNS вашей сети, он работает и в белых списках.",
+    Text("Через эти DNS-серверы MDTT получает TURN. «Оператор» — DNS вашей сети.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (editing) {
         var input by remember { mutableStateOf(custom) }

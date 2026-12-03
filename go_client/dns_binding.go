@@ -48,7 +48,7 @@ func loadDNSTunnel(resolvers []string) (*dnsTunnel, error) {
 		return nil, nil
 	}
 	if !dnsDomainPattern.MatchString(domain) || len(domain) > 120 || len(key) < 16 || len(key) > 128 {
-		return nil, errors.New("неверные параметры DNS-туннеля в профиле")
+		return nil, errors.New("неверные параметры MDTT в профиле")
 	}
 	if binary == "" {
 		return nil, nil
@@ -90,7 +90,7 @@ func (t *dnsTunnel) follow(domain string) {
 	}
 	t.announced = domain
 	fmt.Printf("MRTT_DNS_DOMAIN|%s\n", domain)
-	log.Printf("[MDTT] Сервер сменил домен DNS-туннеля на %s: конфиг обновится", domain)
+	log.Printf("[MDTT] Сервер сменил домен MDTT на %s: конфиг обновится", domain)
 }
 
 // start launches the tunnel once and returns the local HTTPS endpoint that
@@ -102,7 +102,7 @@ func (t *dnsTunnel) start(ctx context.Context) (string, error) {
 		return t.endpoint, nil
 	}
 	if len(t.resolvers) == 0 {
-		return "", errors.New("DNS-туннель: нет DNS-серверов сети")
+		return "", errors.New("MDTT: нет DNS-серверов")
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -168,7 +168,7 @@ func (t *dnsTunnel) start(ctx context.Context) (string, error) {
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			cmd.Process.Kill()
-			return "", errors.New("MDTT не поднялся: проверьте домен DNS-туннеля и его NS-запись")
+			return "", errors.New("MDTT не поднялся: проверьте домен MDTT и его NS-запись")
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

@@ -233,3 +233,45 @@ internal fun copyAccessLink(context: Context, link: String) {
     }
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
+
+/** Аккаунты VK и MAX этого сервера: ID → провайдер. */
+internal suspend fun listServerAccounts(context: Context, server: ManagedServer): Map<String, String> = withContext(Dispatchers.IO) {
+    ManagedServerSSH.connect(context, server).use { ssh ->
+        val result = JSONObject(ssh.runRoot("$accountCommand --provider-list"))
+        result.keys().asSequence().associateWith(result::getString).toSortedMap()
+    }
+}
+
+/**
+ * Два слота: аккаунт VK и аккаунт MAX, каждый можно оставить пустым, и сервис,
+ * который выбирает ссылка конфига. [selected] — провайдер → ID аккаунта.
+ */
+@Composable
+internal fun AccountSlots(
+    server: ManagedServer,
+    selected: Map<String, String>,
+    defaultProvider: String,
+    enabled: Boolean,
+    onSelected: (Map<String, String>) -> Unit,
+    onDefaultProvider: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var accounts by remember(server.id) { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(server.id) {
+        accounts = try { listServerAccounts(context, server) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+    }
+    val loaded = accounts
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((provider, title) in listOf("vk" to "Аккаунт VK", "max" to "Аккаунт MAX")) {
+            val options = listOf("" to "Нет") + loaded.orEmpty().filterValues { it == provider }.keys.map { it to it }
+            MrttChoice(title, selected[provider].orEmpty(), options, enabled && loaded != null) { id ->
+                onSelected(if (id.isEmpty()) selected - provider else selected + (provider to id))
+            }
+        }
+        MrttChoice("Сервис по умолчанию", defaultProvider, listOf("vk" to "VK", "max" to "MAX"), enabled, onSelect = onDefaultProvider)
+        if (loaded != null && loaded.isEmpty()) {
+            Text("Аккаунтов на сервере нет: добавьте их во вкладке «Аккаунты».", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

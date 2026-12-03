@@ -30,6 +30,8 @@ internal data class WorkerLimitState(
     val accounts: Map<String, Int> = emptyMap(),
     /** Пароль конфига → провайдер (vk/max) → лимит потоков. */
     val configs: Map<String, Map<String, Int>> = emptyMap(),
+    /** Пароль конфига → сервис, который выбирает его ссылка (vk/max), пусто — не задан. */
+    val defaults: Map<String, String> = emptyMap(),
 )
 
 private suspend fun limitsRequest(context: Context, server: ManagedServer, request: JSONObject): String =
@@ -44,7 +46,9 @@ internal suspend fun loadWorkerLimits(context: Context, server: ManagedServer, p
     val reply = JSONObject(limitsRequest(context, server, JSONObject().put("op", "get").put("passwords", JSONArray(passwords))))
     fun JSONObject.ints() = keys().asSequence().associateWith { getInt(it) }
     val configs = reply.optJSONArray("configs") ?: JSONArray()
+    val defaults = reply.optJSONArray("defaults") ?: JSONArray()
     return WorkerLimitState(
+        defaults = passwords.indices.associate { passwords[it] to defaults.optString(it) },
         accounts = reply.optJSONObject("accounts")?.ints().orEmpty(),
         configs = passwords.indices.associate { passwords[it] to (configs.optJSONObject(it)?.ints().orEmpty()) },
     )
@@ -57,6 +61,10 @@ internal suspend fun setAccountWorkerLimit(context: Context, server: ManagedServ
 internal suspend fun setConfigWorkerLimit(context: Context, server: ManagedServer, password: String, provider: String, workers: Int) {
     limitsRequest(context, server, JSONObject().put("op", "config").put("password", password)
         .put("provider", provider).put("workers", workers.limitValue()))
+}
+
+internal suspend fun setConfigDefaultProvider(context: Context, server: ManagedServer, password: String, provider: String) {
+    limitsRequest(context, server, JSONObject().put("op", "default").put("password", password).put("provider", provider))
 }
 
 /** 100 и выше хранится как «без ограничения». */

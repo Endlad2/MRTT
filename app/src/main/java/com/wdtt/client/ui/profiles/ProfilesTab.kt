@@ -822,7 +822,7 @@ fun ProfilesTab(
                     onClick = {
                         scope.launch {
                             profilesStore.saveProfile(profile)
-                            if (profile.importedBinding != null) {
+                            if (profile.importedBinding != null || profile.serverAccess.isNotBlank()) {
                                 profilesStore.applyProfile(context, profile.id)
                                 onProfileApplied()
                             }

@@ -22,7 +22,7 @@ readonly DIRECT_PORT="${WDTT_DIRECT_PORT:-}"
 readonly RAW_PORT="${WDTT_RAW_PORT:-}"
 readonly ADMIN_ID="${WDTT_ADMIN_ID:-}"
 readonly DNS_SERVERS="${WDTT_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
-# Домен DNS-туннеля для выдачи TURN в белых списках; пусто — туннель не ставится.
+# Домен MDTT для выдачи TURN; пусто — MDTT не ставится.
 readonly DNS_TUNNEL_DOMAIN="${WDTT_DNS_TUNNEL_DOMAIN:-}"
 readonly WDTT_IFACE="wdtt0"
 readonly WDTT_CONFIG_DIR="/etc/wdtt"
@@ -544,7 +544,7 @@ setup_server_secrets() {
     rm -f "$UPLOAD_DIR/wdtt-bot.token"
 }
 
-# ─── DNS-туннель для выдачи TURN (MasterDnsVPN, MIT) ─────────────────────────
+# ─── MDTT: выдача TURN через DNS (на основе MasterDnsVPN, MIT) ───────────────
 # Сервер отвечает на DNS-запросы своего домена и пересылает каждый поток только
 # на адрес выдачи TURN этого же сервера: через DNS не идёт ничего, кроме неё.
 remove_dns_tunnel() {
@@ -562,13 +562,13 @@ setup_dns_tunnel() {
         rm -rf /etc/mdtt
         return 0
     fi
-    prog 0.85 "DNS-туннель..."
-    echo "🌐 DNS-туннель для выдачи TURN: ${DNS_TUNNEL_DOMAIN}"
+    prog 0.85 "MDTT..."
+    echo "🌐 MDTT: ${DNS_TUNNEL_DOMAIN}"
     if [[ ! "$DNS_TUNNEL_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || [ ${#DNS_TUNNEL_DOMAIN} -gt 120 ]; then
-        echo "WDTT_DNS_ERROR|Некорректный домен DNS-туннеля"
+        echo "WDTT_DNS_ERROR|Некорректный домен MDTT"
         return 0
     fi
-    [ -f "$UPLOAD_DIR/mdtt-server" ] || { echo "WDTT_DNS_ERROR|Нет сервера DNS-туннеля в установке"; return 0; }
+    [ -f "$UPLOAD_DIR/mdtt-server" ] || { echo "WDTT_DNS_ERROR|Нет сервера MDTT в установке"; return 0; }
     local wan address
     wan=$(detect_wan_interface)
     address=$(ip -4 -o addr show dev "$wan" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
@@ -635,10 +635,10 @@ DNSSVC
     systemctl restart mdtt || true
     sleep 2
     if ! systemctl is-active --quiet mdtt; then
-        echo "WDTT_DNS_ERROR|DNS-туннель не запустился: $(journalctl -u mdtt -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)"
+        echo "WDTT_DNS_ERROR|MDTT не запустился: $(journalctl -u mdtt -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)"
         return 0
     fi
-    echo "✓ DNS-туннель запущен на ${address}:53/udp"
+    echo "✓ MDTT запущен на ${address}:53/udp"
     echo "WDTT_DNS_KEY|$(cat /etc/mdtt/encrypt_key.txt)"
     echo "WDTT_DNS_ADDRESS|${address}"
 }

@@ -101,7 +101,7 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                     ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
                 }
                 ServerField(form.dnsDomain, { form = form.copy(dnsDomain = it.lowercase().filterNot(Char::isWhitespace).take(120)) },
-                    "Домен DNS-туннеля, например t.example.com")
+                    "Домен MDTT, например t.example.com")
                 Text(
                     dnsTunnelHint(form.dnsDomain, form.ip),
                     style = MaterialTheme.typography.bodySmall,
@@ -207,7 +207,7 @@ internal fun validTunnelDomain(domain: String): Boolean =
 /** Что создать у регистратора, чтобы DNS-серверы присылали запросы туннеля на этот VPS. */
 internal fun dnsTunnelHint(domain: String, ip: String): String {
     if (domain.isBlank()) {
-        return "Через MDTT клиенты получают TURN, когда VPS недоступен напрямую (белые списки). Укажите поддомен своего домена."
+        return "Через MDTT конфиги с серверной привязкой получают TURN. Укажите поддомен своего домена."
     }
     if (!validTunnelDomain(domain)) return "Нужен поддомен, например t.example.com."
     val nsHost = domain.substringBefore('.') + "-ns." + domain.substringAfter('.')
