@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -94,6 +95,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                     )
                 }
             }
+            Text("Выберите транспорт для подключения.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             ConnectionModeSwitch(
                 options = listOf(
                     ConnectionModeOption("own", "Свой аккаунт"),
@@ -179,7 +182,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 indicatorColor = if (srtp == "auto") Color(0xFF8A9099) else Color(0xFF43A047)) {
                 scope.launch { store.saveNativeSrtpMode(it) }
             }
-            MrttChoice("Транспорт TURN", turn, listOf("tcp" to "TCP", "udp" to "UDP"), enabled,
+            MrttChoice("Транспорт", turn, listOf("tcp" to "TCP", "udp" to "UDP"), enabled,
                 indicator = if (turn == "tcp") .70f else 1f,
                 indicatorColor = if (turn == "tcp") Color(0xFF43A047) else Color(0xFF8A9099)) { value ->
                 scope.launch { store.saveTurnTransport(value) }
@@ -210,8 +213,8 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
     val position = remember(workers, limit) { mutableFloatStateOf(workers.coerceIn(1, limit).toFloat()) }
     val rounded = position.floatValue.roundToInt()
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Воркеры", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        Text(rounded.toString(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text("Потоки", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(rounded.toString(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
     }
     val colors = MaterialTheme.colorScheme
     val fill = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
@@ -226,11 +229,10 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
         enabled = enabled && limit > 1,
         modifier = Modifier.fillMaxWidth(),
         thumb = {
-            Box(Modifier.size(18.dp).background(fill, CircleShape).padding(2.dp)
-                .background(colors.surfaceContainer, CircleShape))
+            Box(Modifier.size(26.dp).background(fill, CircleShape))
         },
         track = { state ->
-            Box(Modifier.fillMaxWidth().height(5.dp).drawBehind {
+            Box(Modifier.fillMaxWidth().height(8.dp).drawBehind {
                 val radius = CornerRadius(size.height / 2f)
                 val fraction = if (limit == 1) 1f else ((state.value - 1f) / (limit - 1)).coerceIn(0f, 1f)
                 val width = size.width * fraction
@@ -255,8 +257,8 @@ internal fun MrttChoice(
     var expanded by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        Box(Modifier.widthIn(min = 90.dp, max = 135.dp)) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Box(Modifier.widthIn(min = 110.dp, max = 140.dp)) {
             OutlinedButton(onClick = { expanded = true }, enabled = enabled, shape = CircleShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                 Column(Modifier.weight(1f).padding(start = 5.dp)) {
@@ -287,7 +289,7 @@ internal fun MrttChoice(
 @Composable
 private fun MrttToggle(title: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
         Switch(checked = value, enabled = enabled, onCheckedChange = onChange)
     }
 }
@@ -383,7 +385,12 @@ internal fun MrttQuickSettings(store: SettingsStore, themeMode: String, onThemeC
     val palette by store.themePalette.collectAsStateWithLifecycle(initialValue = "mrtt")
     val dynamic by store.isDynamicColor.collectAsStateWithLifecycle(initialValue = false)
     val role by store.interfaceRole.collectAsStateWithLifecycle(initialValue = "admin")
-    MrttDialog(onDismissRequest = onClose, title = { Text("Настройки", fontWeight = FontWeight.Bold) }, text = {
+    MrttDialog(onDismissRequest = onClose, title = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Настройки", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Закрыть") }
+        }
+    }, text = {
         Column {
             MrttChoice("Оформление", themeMode, listOf("system" to "Системное", "light" to "Светлое", "dark" to "Тёмное"), onSelect = onThemeChange)
             MrttChoice("Палитра", palette, listOf("mrtt" to "MRTT", "indigo" to "Индиго", "forest" to "Лес", "espresso" to "Эспрессо")) {
@@ -401,7 +408,7 @@ internal fun MrttQuickSettings(store: SettingsStore, themeMode: String, onThemeC
             TextButton(onClick = { openMRTTPage(context, "https://github.com/ttrroyy/MRTT/releases") }) { Text("Обновления MRTT") }
             TextButton(onClick = { openMRTTPage(context, "https://github.com/ttrroyy/MRTT") }) { Text("Проект на GitHub") }
         }
-    }, confirmButton = { TextButton(onClick = onClose) { Text("Готово") } })
+    }, confirmButton = {})
 }
 
 @Composable
