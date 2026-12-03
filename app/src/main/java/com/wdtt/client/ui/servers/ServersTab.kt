@@ -504,7 +504,7 @@ private fun ServerListScreen(
                         Text(
                             "1. Добавьте VPS: адрес, SSH-логин и пароль или ключ.\n" +
                                 "2. Откройте сервер и установите MRTT.\n" +
-                                "3. Создайте профили и поделитесь ими ссылкой или QR-кодом.",
+                                "3. Создайте конфиги и подписки и раздайте их ссылкой или QR-кодом.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
