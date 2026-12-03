@@ -373,12 +373,12 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 		isMainPass := password != "" && password == db.MainPassword
 		entry, isGenPass := db.Passwords[password]
 		valid := isMainPass || (isGenPass && !isPasswordExpired(entry))
-		if valid && isGenPass && entry.IsDeactivated {
+		if !isMainPass && valid && isGenPass && entry.IsDeactivated {
 			dbMutex.Unlock()
 			clientConn.Write([]byte("DENIED:deactivated"))
 			return
 		}
-		if valid && isGenPass && !entry.canConnectAndBind(deviceID) {
+		if !isMainPass && valid && isGenPass && !entry.canConnectAndBind(deviceID) {
 			dbMutex.Unlock()
 			clientConn.Write([]byte("DENIED:device_mismatch"))
 			return
@@ -442,7 +442,7 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 		entry, isGenPass := db.Passwords[password]
 		valid := isMainPass || (isGenPass && !isPasswordExpired(entry) && !entry.IsDeactivated)
 		bound := isMainPass
-		if valid && isGenPass {
+		if !isMainPass && valid && isGenPass {
 			bound = entry.DeviceID == deviceID
 			if !bound {
 				for _, id := range entry.DeviceIDs {

@@ -171,12 +171,12 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			}
 		}
 
-		if valid && isGenPass && entry.IsDeactivated {
+		if !isMainPass && valid && isGenPass && entry.IsDeactivated {
 			clientConn.Write([]byte("DENIED:deactivated"))
 			log.Printf("[WG] Отказ: пароль %s деактивирован, запрос от %s", maskPassword(password), deviceID)
 			dbMutex.Unlock()
 			return
-		} else if valid && isGenPass && !entry.canConnectAndBind(deviceID) {
+		} else if !isMainPass && valid && isGenPass && !entry.canConnectAndBind(deviceID) {
 			// Достигнут лимит устройств или привязано к другому устройству
 			clientConn.Write([]byte("DENIED:device_mismatch"))
 			log.Printf("[WG] Отказ: пароль %s достиг лимита устройств (%d), запрос от %s", maskPassword(password), entry.MaxDevices, deviceID)
@@ -284,7 +284,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		entry, isGenPass := db.Passwords[password]
 		valid := isMainPass || (isGenPass && !isPasswordExpired(entry) && !entry.IsDeactivated)
 		bound := isMainPass
-		if valid && isGenPass {
+		if !isMainPass && valid && isGenPass {
 			bound = passwordEntryHasDevice(entry, deviceID)
 		}
 		if !valid || !bound {

@@ -185,7 +185,7 @@ func handleAdminListPasswords(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /admin/passwords — создать новый пароль
-// Form: vk_hash (legacy optional), days (default 30), max_devices (-1 for unlimited),
+// Form: vk_hash (legacy optional), days (default 30), max_devices (default -1, unlimited),
 // ports (optional), label (optional — имя человека/заметка, если пусто — авто "Доступ N")
 func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 	setAdminCORSHeaders(w, "POST")
@@ -212,7 +212,7 @@ func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		days = parsed
 	}
-	maxDevices := 1
+	maxDevices := -1
 	if v := r.FormValue("max_devices"); v != "" {
 		parsed, err := strconv.Atoi(v)
 		if err != nil || (parsed != -1 && parsed < 1) {
@@ -240,7 +240,7 @@ func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 		if generateErr != nil {
 			break
 		}
-		if _, exists := db.Passwords[candidate]; !exists {
+		if _, exists := db.Passwords[candidate]; !exists && candidate != db.MainPassword {
 			newPass = candidate
 			break
 		}
