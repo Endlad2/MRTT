@@ -212,8 +212,5 @@ internal fun dnsTunnelHint(domain: String, ip: String): String {
     if (!validTunnelDomain(domain)) return "Нужен поддомен, например t.example.com."
     val nsHost = domain.substringBefore('.') + "-ns." + domain.substringAfter('.')
     val address = ip.takeIf { it.matches(Regex("""[0-9.]+""")) } ?: "IP сервера"
-    return "У регистратора добавьте две записи:
-A  $nsHost → $address
-NS $domain → $nsHost
-MDTT поставится при установке MRTT."
+    return "У регистратора добавьте две записи:\nA  $nsHost → $address\nNS $domain → $nsHost\nMDTT поставится при установке MRTT."
 }
