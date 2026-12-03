@@ -37,6 +37,19 @@ type bindingLease struct {
 	URLs      []string `json:"urls"`
 	ExpiresAt int64    `json:"expires_at"`
 	Workers   int      `json:"workers,omitempty"` // the most raw sessions the config may open
+	DNSDomain string   `json:"dns_domain,omitempty"` // current MDTT domain: clients follow a change
+}
+
+// mdttDomainFile holds the MDTT domain deploy.sh configured; a client that
+// still uses the previous one learns the new domain from its next lease.
+var mdttDomainFile = "/etc/mdtt/current"
+
+func currentMDTTDomain() string {
+	raw, err := os.ReadFile(mdttDomainFile)
+	if err != nil || len(raw) > 128 {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func readBindingRegistry(path string) (bindingRegistry, error) {
@@ -157,6 +170,7 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 		limits, _ := readWorkerLimits(workerLimitsFile)
 		lease.Workers = limits.limitFor(grant.PasswordID, grant.Provider, grant.Account)
 		rememberLeaseLimit(grant.PasswordID, lease.Workers)
+		lease.DNSDomain = currentMDTTDomain()
 		writeAdminJSON(w, http.StatusOK, lease)
 	}
 }

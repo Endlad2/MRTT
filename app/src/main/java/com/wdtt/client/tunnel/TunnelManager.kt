@@ -897,6 +897,17 @@ object TunnelManager {
                         return@forEachLine
                     }
 
+                    // Сервер сменил домен MDTT: запоминаем его в конфиге, ссылки раздавать заново не нужно.
+                    if (lineTrim.startsWith("MRTT_DNS_DOMAIN|")) {
+                        val domain = lineTrim.substringAfter("MRTT_DNS_DOMAIN|").trim()
+                        val profileId = activeProfileId
+                        val ctx = lastContext?.get()
+                        if (ctx != null && profileId.isNotBlank()) scope.launch(Dispatchers.IO) {
+                            runCatching { TurnBindings(ctx).followDnsDomain(profileId, domain) }
+                        }
+                        return@forEachLine
+                    }
+
                     // 0c. VK_AUTH_REQUIRED — обновление TURN через аккаунт VK
                     if (lineTrim.startsWith("VK_AUTH_REQUIRED|")) {
                         val hash = lineTrim.substringAfter("VK_AUTH_REQUIRED|").trim()

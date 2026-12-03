@@ -586,8 +586,22 @@ setup_dns_tunnel() {
     if [[ ! "$(cat /etc/mdtt/encrypt_key.txt 2>/dev/null)" =~ ^[0-9a-f]{32}$ ]]; then
         (umask 077; openssl rand -hex 16 | tr -d '\n' > /etc/mdtt/encrypt_key.txt)
     fi
+    # Смена домена: сервер продолжает отвечать и на прежний, пока клиенты не получат
+    # новый вместе с TURN (wdtt-server читает /etc/mdtt/current).
+    local current previous domains
+    current=$(cat /etc/mdtt/current 2>/dev/null || true)
+    if [ -n "$current" ] && [ "$current" != "$DNS_TUNNEL_DOMAIN" ]; then
+        printf '%s' "$current" > /etc/mdtt/previous
+    fi
+    previous=$(cat /etc/mdtt/previous 2>/dev/null || true)
+    domains="\"${DNS_TUNNEL_DOMAIN}\""
+    if [[ "$previous" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && [ "$previous" != "$DNS_TUNNEL_DOMAIN" ]; then
+        domains+=", \"${previous}\""
+        echo "✓ Прежний домен ${previous} продолжает работать, пока клиенты не обновятся"
+    fi
+    printf '%s' "$DNS_TUNNEL_DOMAIN" > /etc/mdtt/current
     cat > /etc/mdtt/server_config.toml << DNSCFG
-DOMAIN = ["${DNS_TUNNEL_DOMAIN}"]
+DOMAIN = [${domains}]
 PROTOCOL_TYPE = "TCP"
 FORWARD_IP = "127.0.0.1"
 FORWARD_PORT = ${ADMIN_PORT}

@@ -32,8 +32,9 @@ type dnsTunnel struct {
 	binary    string
 	resolvers []string
 
-	mu       sync.Mutex
-	endpoint string
+	mu        sync.Mutex
+	endpoint  string
+	announced string
 }
 
 // loadDNSTunnel reads the tunnel from the binding environment; nil when the
@@ -76,6 +77,20 @@ func dnsTunnelResolvers(network []string) []string {
 		out = append(out, host)
 	}
 	return out
+}
+
+// follow reports a moved tunnel domain to the app, which stores it in the
+// config; this session keeps the domain it started with (the server answers both).
+func (t *dnsTunnel) follow(domain string) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if domain == "" || domain == t.domain || domain == t.announced || !dnsDomainPattern.MatchString(domain) || len(domain) > 120 {
+		return
+	}
+	t.announced = domain
+	fmt.Printf("MRTT_DNS_DOMAIN|%s\n", domain)
+	log.Printf("[MDTT] Сервер сменил домен DNS-туннеля на %s: конфиг обновится", domain)
 }
 
 // start launches the tunnel once and returns the local HTTPS endpoint that

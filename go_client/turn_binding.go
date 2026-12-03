@@ -168,6 +168,7 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 		URLs      []string `json:"urls"`
 		ExpiresAt int64    `json:"expires_at"`
 		Workers   int64    `json:"workers"`
+		DNSDomain string   `json:"dns_domain"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10+1))
 	if err != nil || len(raw) > 16<<10 || json.Unmarshal(raw, &result) != nil {
@@ -182,6 +183,9 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	}
 	if result.Workers > 0 {
 		bindingWorkerLimit.Store(result.Workers)
+	}
+	if b.dns != nil {
+		b.dns.follow(result.DNSDomain)
 	}
 	return result.Username, result.Password, urls, nil
 }
