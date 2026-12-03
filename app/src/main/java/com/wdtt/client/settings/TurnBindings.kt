@@ -185,8 +185,9 @@ internal class TurnBindings(context: Context) {
     }
 
     suspend fun selectSource(profileId: String, peer: String, useServer: Boolean): Boolean {
-        val stored = storedOptions(profileId, peer)?.takeIf { !useServer || it.active.peer == peer }
-        val saved = stored ?: if (useServer) derivedOptions(profileId, peer) ?: return false else return true
+        val stored = runCatching { storedOptions(profileId, peer) }.getOrNull()
+        // Серверная привязка всегда берётся по паролю конфига: старые ключи из ссылок заменяются.
+        val saved = if (useServer) derivedOptions(profileId, peer) ?: return false else stored ?: return true
         if (useServer) requirePeer(saved.active, peer)
         profiles.updateBinding(profileId, secrets.encrypt(saved.copy(serverSelected = useServer).encode()))
         return true
@@ -201,7 +202,7 @@ internal class TurnBindings(context: Context) {
         val grants = listOf("vk", "max").map { provider ->
             TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer)
                 .put("url", "https://$address:$BINDING_PORT/api/turn-binding").put("grant", bindingKey(provider, password))
-                .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else 20).put("pin", pin).toString())
+                .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS).put("pin", pin).toString())
         }
         val provider = settings.transportProvider(profileId).first() ?: "vk"
         return ProfileTurnBindings(provider, grants, serverSelected = false)

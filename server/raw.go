@@ -480,6 +480,13 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 	untrackCredential := trackCredentialConnection(password, deviceID, clientConn)
 	defer untrackCredential()
 
+	releaseSession, allowed := acquireRawSession(wrapKeyID(password))
+	if !allowed {
+		clientConn.Write([]byte("DENIED:worker_limit"))
+		return
+	}
+	defer releaseSession()
+
 	dlWorker := router.register(assignedIP, clientConn, deviceID)
 	defer router.unregister(assignedIP, dlWorker)
 	log.Printf("[RAW] Сессия %s зарегистрирована (ip=%s, getConf=%v)", deviceID, assignedIP, isGetConf)

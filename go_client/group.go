@@ -134,6 +134,16 @@ func WorkerGroup(
 		return
 	}
 
+	if allowed := withinWorkerLimit(workerIDs); len(allowed) < len(workerIDs) {
+		log.Printf("[ГРУППА #%d] Сервер разрешает этому конфигу %d потоков: лишние не запускаются", groupID, bindingWorkerLimit.Load())
+		workerIDs = allowed
+		if len(workerIDs) == 0 {
+			if signalReady != nil {
+				close(signalReady)
+			}
+			return
+		}
+	}
 	log.Printf("[ГРУППА #%d] Креды OK, TURN: %v, %d воркеров", groupID, creds.TurnURLs, len(workerIDs))
 	markDiagCredsReady()
 

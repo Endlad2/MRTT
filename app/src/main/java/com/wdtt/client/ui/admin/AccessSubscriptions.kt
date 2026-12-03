@@ -41,7 +41,8 @@ private fun JSONObject.strings(name: String): Map<String, String> = optJSONObjec
 }.orEmpty()
 
 @Composable
-internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiClient.AdminPassword>, createOnEntry: Boolean,
+internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiClient.AdminPassword>, limits: WorkerLimitState,
+    createOnEntry: Boolean,
     onCreateOpened: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -119,10 +120,16 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
             var members by remember { mutableStateOf(initial.passwords) }
             var accounts by remember { mutableStateOf(initial.accounts) }
             var provider by remember { mutableStateOf(initial.provider) }
+            // Лимиты подписки ложатся на все её конфиги; начальные берутся у первого из них.
+            val firstLimits = initial.passwords.firstOrNull()?.let { limits.configs[it] }.orEmpty()
+            var vkWorkers by remember { mutableIntStateOf(firstLimits["vk"] ?: 0) }
+            var maxWorkers by remember { mutableIntStateOf(firstLimits["max"] ?: 0) }
             MrttDialog(onDismissRequest = { if (!saving) editing = null }, title = { Text("Подписка MRTT") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it.take(100) }, label = { Text("Название") }, singleLine = true)
                     ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+                    WorkerLimitSlider("Потоки VK", vkWorkers, !saving) { vkWorkers = it }
+                    WorkerLimitSlider("Потоки MAX", maxWorkers, !saving) { maxWorkers = it }
                     for (profile in profiles) {
                         val selected = profile.password in members
                         Row(Modifier.fillMaxWidth().toggleable(selected, enabled = !saving, role = Role.Checkbox, onValueChange = { checked ->
@@ -154,6 +161,10 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                                     }
                                     val port = if (server.manualPortsEnabled) server.dtlsPort else 56000
                                     links[entry.password] = accessProfileLink(entry, server.ip, port)
+                                    val current = limits.configs[entry.password].orEmpty()
+                                    for ((name, workers) in listOf("vk" to vkWorkers, "max" to maxWorkers)) {
+                                        if (workers != (current[name] ?: 0)) setConfigWorkerLimit(context, server, entry.password, name, workers)
+                                    }
                                 }
                                 val updated = previous.filterNot { it.id == initial.id } + AccessSubscription(initial.id, title, links.keys.toSet(), selection, active, links)
                                 val data = JSONArray()

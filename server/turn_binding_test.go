@@ -40,7 +40,7 @@ func TestTurnBindingPassesOnlyAssignedAccountAndRevokes(t *testing.T) {
 				strconv.FormatInt(now+120, 10) + `}`))
 			return
 		}
-		json.NewEncoder(w).Encode(bindingLease{"relay", "temporary", []string{"turn:example.test:3478"}, now + 120})
+		json.NewEncoder(w).Encode(bindingLease{Username: "relay", Password: "temporary", URLs: []string{"turn:example.test:3478"}, ExpiresAt: now + 120})
 	})}
 	go adapter.Serve(listener)
 	t.Cleanup(func() { adapter.Close(); listener.Close() })

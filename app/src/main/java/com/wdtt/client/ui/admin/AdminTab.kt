@@ -115,6 +115,8 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     var bindings by remember { mutableStateOf<Map<String, Map<String, String>>>(emptyMap()) }
     // Выходы каскада сервера и выход каждого конфига.
     var exitState by remember { mutableStateOf(ExitState()) }
+    // Лимиты потоков серверной привязки: аккаунты и каждый конфиг.
+    var workerLimits by remember { mutableStateOf(WorkerLimitState()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -158,6 +160,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     val list = result.value.map { it.password }
                     bindings = runCatching { list.zip(configBindings(context, server, list)).toMap() }.getOrDefault(bindings)
                     exitState = runCatching { loadExits(context, server, list) }.getOrDefault(exitState)
+                    workerLimits = runCatching { loadWorkerLimits(context, server, list) }.getOrDefault(workerLimits)
                 }
                 is AdminApiClient.Result.Failure -> {
                     errorMessage = result.message
@@ -321,7 +324,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                 }
 
                 if (subscriptionsShown) {
-                    AccessSubscriptions(server, passwords, createSubscriptionOnEntry, { createSubscriptionOnEntry = false }, Modifier.weight(1f))
+                    AccessSubscriptions(server, passwords, workerLimits, createSubscriptionOnEntry, { createSubscriptionOnEntry = false }, Modifier.weight(1f))
                 } else if (isLoading && passwords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -372,6 +375,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                 entry = entry,
                                 accounts = bindings[entry.password].orEmpty(),
                                 exit = exitLabel(exitState, entry.password),
+                                limits = workerLimits.configs[entry.password].orEmpty(),
                                 isBusy = busyPassword == entry.password,
                                 onOpenDetails = { detailsEntry = entry },
                                 onEdit = { editEntry = entry },
@@ -423,7 +427,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             failure = failure,
             onDismiss = { showCreateSheet = false },
             exits = exitState.exits,
-            onSubmit = { label, days, maxDevices, accounts, provider, exit ->
+            onSubmit = { label, days, maxDevices, accounts, provider, exit, limits ->
                 saving = true
                 failure = ""
                 scope.launch {
@@ -436,6 +440,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                 try {
                                     if (accounts.isNotEmpty()) bindConfigAccounts(context, server, accounts, lifetime, entry.password)
                                     if (exit.isNotEmpty()) setConfigExit(context, server, entry.password, exit)
+                                    for ((provider, workers) in limits) setConfigWorkerLimit(context, server, entry.password, provider, workers)
                                 } catch (e: Exception) {
                                     withContext(kotlinx.coroutines.NonCancellable) {
                                         AdminApiClient.deletePassword(deployIp, serverPort, deployMainPassword, entry.password)
@@ -466,8 +471,9 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             initialAccounts = bindings[entry.password].orEmpty(),
             exits = exitState.exits,
             initialExit = exitState.configs[entry.password].orEmpty(),
+            initialLimits = workerLimits.configs[entry.password].orEmpty(),
             onDismiss = { editEntry = null },
-            onSubmit = { label, days, maxDevices, accounts, provider, exit ->
+            onSubmit = { label, days, maxDevices, accounts, provider, exit, limits ->
                 saving = true
                 failure = ""
                 scope.launch {
@@ -491,6 +497,10 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                             bindConfigAccounts(context, server, accounts, days ?: remaining, entry.password)
                         }
                         if (exit != exitState.configs[entry.password].orEmpty()) setConfigExit(context, server, entry.password, exit)
+                        val previousLimits = workerLimits.configs[entry.password].orEmpty()
+                        for ((provider, workers) in limits) if (workers != (previousLimits[provider] ?: 0)) {
+                            setConfigWorkerLimit(context, server, entry.password, provider, workers)
+                        }
                         editEntry = null
                         refresh()
                     }
@@ -553,6 +563,7 @@ private fun AdminPasswordCard(
     entry: AdminApiClient.AdminPassword,
     accounts: Map<String, String>,
     exit: String,
+    limits: Map<String, Int>,
     isBusy: Boolean,
     onOpenDetails: () -> Unit,
     onEdit: () -> Unit,
@@ -595,7 +606,8 @@ private fun AdminPasswordCard(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Выход: $exit",
+                    "Выход: $exit · Потоки: VK ${limits["vk"]?.takeIf { it > 0 } ?: "без лимита"}, " +
+                        "MAX ${limits["max"]?.takeIf { it > 0 } ?: "без лимита"}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -681,7 +693,9 @@ private fun PasswordFormSheet(
     initialAccounts: Map<String, String> = emptyMap(),
     exits: List<ServerExit> = emptyList(),
     initialExit: String = "",
-    onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String, exit: String) -> Unit,
+    initialLimits: Map<String, Int> = emptyMap(),
+    onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String, exit: String,
+        limits: Map<String, Int>) -> Unit,
 ) {
     val isEdit = existing != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -694,6 +708,7 @@ private fun PasswordFormSheet(
     var accounts by remember(initialAccounts) { mutableStateOf(initialAccounts) }
     var provider by remember(initialAccounts) { mutableStateOf(initialAccounts.keys.firstOrNull() ?: "vk") }
     var exit by remember(initialExit) { mutableStateOf(initialExit) }
+    var limits by remember(initialLimits) { mutableStateOf(initialLimits) }
     ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -750,6 +765,9 @@ private fun PasswordFormSheet(
                 ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
                 MrttChoice("Выходной IP", exit, listOf("" to "Как на сервере", EXIT_DIRECT to "Этот сервер") +
                     exits.map { it.id to it.name }, !saving) { exit = it }
+                // Не больше лимита аккаунта: сервер всё равно выдаст меньшее из двух.
+                WorkerLimitSlider("Потоки VK", limits["vk"] ?: 0, !saving) { limits = limits + ("vk" to it) }
+                WorkerLimitSlider("Потоки MAX", limits["max"] ?: 0, !saving) { limits = limits + ("max" to it) }
                 if (isEdit && accounts.isNotEmpty()) Text("Для выбранных аккаунтов будет создана новая ссылка.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -762,7 +780,7 @@ private fun PasswordFormSheet(
                         daysInput.toIntOrNull()?.coerceIn(1, 365) ?: 30
                     }
                     val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
-                    onSubmit(label.trim(), days, maxDevices, accounts, provider, exit)
+                    onSubmit(label.trim(), days, maxDevices, accounts, provider, exit, limits)
                 },
                 enabled = !saving && label.isNotBlank() && (isEdit || server == null || accounts.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth(),

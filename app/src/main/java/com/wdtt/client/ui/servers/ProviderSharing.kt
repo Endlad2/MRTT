@@ -90,6 +90,7 @@ internal fun ProviderAccountFields(
     var tab by remember { mutableStateOf("vk") }
     var pendingRemove by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
+    var accountLimits by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     LaunchedEffect(server.id, revision) {
         busy = true
@@ -102,6 +103,7 @@ internal fun ProviderAccountFields(
                 }
             }
             if (accounts.isEmpty()) message = "Сначала привяжите VK или MAX на этом VPS."
+            if (manage) accountLimits = runCatching { loadWorkerLimits(context, server, emptyList()).accounts }.getOrDefault(accountLimits)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -126,6 +128,17 @@ internal fun ProviderAccountFields(
                     OutlinedButton(enabled = enabled && !busy && !removing, onClick = { refreshAccount = provider to id }, shape = CircleShape) { Text("Обновить") }
                     IconButton(enabled = enabled && !busy && !removing, onClick = { pendingRemove = id }) {
                         Icon(Icons.Filled.Delete, "Удалить аккаунт", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+                // Потолок для всех конфигов на этом аккаунте; у конфига может быть свой, меньший.
+                WorkerLimitSlider("Лимит потоков", accountLimits[id] ?: 0, enabled && !busy) { workers ->
+                    scope.launch {
+                        message = try {
+                            setAccountWorkerLimit(context, server, id, workers)
+                            accountLimits = accountLimits + (id to workers)
+                            ""
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { "Лимит не сохранён. Обновите MRTT на VPS и проверьте SSH." }
                     }
                 }
             } else

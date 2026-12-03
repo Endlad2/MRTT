@@ -36,6 +36,7 @@ type bindingLease struct {
 	Password  string   `json:"password"`
 	URLs      []string `json:"urls"`
 	ExpiresAt int64    `json:"expires_at"`
+	Workers   int      `json:"workers,omitempty"` // the most raw sessions the config may open
 }
 
 func readBindingRegistry(path string) (bindingRegistry, error) {
@@ -153,6 +154,9 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		limits, _ := readWorkerLimits(workerLimitsFile)
+		lease.Workers = limits.limitFor(grant.PasswordID, grant.Provider, grant.Account)
+		rememberLeaseLimit(grant.PasswordID, lease.Workers)
 		writeAdminJSON(w, http.StatusOK, lease)
 	}
 }

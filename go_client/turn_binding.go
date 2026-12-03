@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -131,6 +132,7 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 		Password  string   `json:"password"`
 		URLs      []string `json:"urls"`
 		ExpiresAt int64    `json:"expires_at"`
+		Workers   int64    `json:"workers"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10+1))
 	if err != nil || len(raw) > 16<<10 || json.Unmarshal(raw, &result) != nil {
@@ -143,5 +145,27 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 		result.ExpiresAt <= now+10 || result.ExpiresAt > now+600 {
 		return "", "", nil, errors.New("сервер выдал неполный или просроченный TURN-доступ")
 	}
+	if result.Workers > 0 {
+		bindingWorkerLimit.Store(result.Workers)
+	}
 	return result.Username, result.Password, urls, nil
+}
+
+// bindingWorkerLimit is the server's ceiling for this config's account; workers
+// above it are not started (the server would refuse their sessions anyway).
+var bindingWorkerLimit atomic.Int64
+
+// withinWorkerLimit keeps the worker IDs (numbered from 1) the server allows.
+func withinWorkerLimit(ids []int) []int {
+	limit := int(bindingWorkerLimit.Load())
+	if limit <= 0 {
+		return ids
+	}
+	kept := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id <= limit {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
