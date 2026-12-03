@@ -76,15 +76,13 @@ func runCascade(ctx context.Context, iface, hook, endpoint, deviceID, passwordFi
 		return err
 	}
 	defer tun.Close()
-	for _, args := range [][]string{
-		{"address", "add", ip.String() + "/32", "dev", iface},
-		{"link", "set", "dev", iface, "mtu", fmt.Sprint(mtu), "up"},
-	} {
-		if output, err := exec.CommandContext(ctx, "ip", args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("cascade TUN: %w: %s", err, output)
-		}
+	// The exit's address stays off the interface: it comes from the same pool as
+	// this server's own clients, and a local copy would swallow their replies.
+	// The hook SNATs outgoing traffic to it instead.
+	if output, err := exec.CommandContext(ctx, "ip", "link", "set", "dev", iface, "mtu", fmt.Sprint(mtu), "up").CombinedOutput(); err != nil {
+		return fmt.Errorf("cascade TUN: %w: %s", err, output)
 	}
-	if output, err := exec.CommandContext(ctx, hook, iface).CombinedOutput(); err != nil {
+	if output, err := exec.CommandContext(ctx, hook, iface, ip.String()).CombinedOutput(); err != nil {
 		return fmt.Errorf("cascade routing hook: %w: %s", err, output)
 	}
 	fmt.Println("MRTT_CASCADE_READY")

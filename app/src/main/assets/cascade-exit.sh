@@ -43,7 +43,9 @@ remove)
     if [[ -n $table ]]; then
         ip -4 route flush table "$table" 2>/dev/null || true
     fi
-    iptables -t nat -D POSTROUTING -o "$iface" -m comment --comment "MRTT_EXIT_$id" -j MASQUERADE 2>/dev/null || true
+    iptables -t nat -D POSTROUTING -o "$iface" -m comment --comment "MRTT_EXIT_$id" -j "MRTTX$id" 2>/dev/null || true
+    iptables -t nat -F "MRTTX$id" 2>/dev/null || true
+    iptables -t nat -X "MRTTX$id" 2>/dev/null || true
     iptables -D FORWARD -o "$iface" -m comment --comment "MRTT_EXIT_$id" -j ACCEPT 2>/dev/null || true
     iptables -D FORWARD -i "$iface" -m comment --comment "MRTT_EXIT_$id" -j ACCEPT 2>/dev/null || true
     iptables -t mangle -D FORWARD -o "$iface" -p tcp --tcp-flags SYN,RST SYN -m comment --comment "MRTT_EXIT_$id" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
@@ -82,8 +84,9 @@ cat > "$dir/pre" <<PRE
 #!/bin/sh
 sysctl -qw net.ipv4.ip_forward=1
 ip -4 route replace blackhole default metric 32767 table $table
-iptables -t nat -C POSTROUTING -o $iface -m comment --comment MRTT_EXIT_$id -j MASQUERADE 2>/dev/null ||
-    iptables -t nat -I POSTROUTING 1 -o $iface -m comment --comment MRTT_EXIT_$id -j MASQUERADE
+iptables -t nat -N MRTTX$id 2>/dev/null || true
+iptables -t nat -C POSTROUTING -o $iface -m comment --comment MRTT_EXIT_$id -j MRTTX$id 2>/dev/null ||
+    iptables -t nat -I POSTROUTING 1 -o $iface -m comment --comment MRTT_EXIT_$id -j MRTTX$id
 iptables -C FORWARD -o $iface -m comment --comment MRTT_EXIT_$id -j ACCEPT 2>/dev/null ||
     iptables -I FORWARD -o $iface -m comment --comment MRTT_EXIT_$id -j ACCEPT
 iptables -C FORWARD -i $iface -m comment --comment MRTT_EXIT_$id -j ACCEPT 2>/dev/null ||
@@ -91,9 +94,14 @@ iptables -C FORWARD -i $iface -m comment --comment MRTT_EXIT_$id -j ACCEPT 2>/de
 iptables -t mangle -C FORWARD -o $iface -p tcp --tcp-flags SYN,RST SYN -m comment --comment MRTT_EXIT_$id -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
     iptables -t mangle -A FORWARD -o $iface -p tcp --tcp-flags SYN,RST SYN -m comment --comment MRTT_EXIT_$id -j TCPMSS --clamp-mss-to-pmtu
 PRE
+# \$2 is the address the exit assigned; it is never put on the interface
+# (it may equal a client of this server), traffic is SNATed to it instead.
 cat > "$dir/up" <<UP
 #!/bin/sh
+case "\$2" in *[!0-9.]*|"") echo "bad exit address" >&2; exit 1 ;; esac
 sysctl -qw net.ipv4.conf.$iface.rp_filter=2
+iptables -t nat -F MRTTX$id
+iptables -t nat -A MRTTX$id -j SNAT --to-source "\$2"
 ip -4 route replace default dev $iface metric 10 table $table
 UP
 cat > "$dir/down" <<DOWN
