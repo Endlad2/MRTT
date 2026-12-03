@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,7 +96,9 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack: () -> Unit) {
+fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack: () -> Unit, section: Int = -1) {
+    // section >= 0: раздел экрана сервера (0 конфиги, 1 подписки, 2 аккаунты) без своей шапки, как в MRTT 1.0.
+    val embedded = section >= 0
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -201,7 +204,14 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
+                if (embedded) {
+                    when (section) {
+                        0 -> Button(onClick = { showCreateSheet = true }, shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) { Text("Создать конфиг") }
+                        1 -> Button(onClick = { createSubscriptionOnEntry = true }, shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) { Text("Создать подписку") }
+                    }
+                } else Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -268,13 +278,14 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     }
                 }
 
-                if (providerAction == "accounts") {
+                if (providerAction == "accounts" || section == 2) {
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ProviderAccountFields(server, emptyMap(), "vk", true, {}, {}, manage = true)
                     }
                 } else {
-                if (!subscriptionsSelected) OutlinedTextField(
+                val subscriptionsShown = if (embedded) section == 1 else subscriptionsSelected
+                if (!subscriptionsShown) OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
@@ -306,7 +317,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     }
                 }
 
-                if (subscriptionsSelected) {
+                if (subscriptionsShown) {
                     AccessSubscriptions(server, passwords, createSubscriptionOnEntry, { createSubscriptionOnEntry = false }, Modifier.weight(1f))
                 } else if (isLoading && passwords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

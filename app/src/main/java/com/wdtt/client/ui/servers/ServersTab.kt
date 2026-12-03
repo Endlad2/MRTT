@@ -49,6 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -215,6 +219,7 @@ private fun ServerOverviewHost(
     } else {
         ServerOverviewScreen(
             server = server,
+            servers = servers,
             onOpenAccess = onOpenAccess,
             onOpenDeploy = onOpenDeploy,
             onInstall = { showInstall = true },
@@ -261,6 +266,7 @@ private fun ServerOverviewHost(
 @Composable
 private fun ServerOverviewScreen(
     server: ManagedServer,
+    servers: List<ManagedServer>,
     onOpenAccess: () -> Unit,
     onOpenDeploy: () -> Unit,
     onInstall: () -> Unit,
@@ -349,12 +355,8 @@ private fun ServerOverviewScreen(
                 }
             }
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (deployment != null && deployOutcome != DeployOutcome.Success) item {
+        // Как в MRTT 1.0: статус установки, затем разделы сервера вкладками, без скрытых меню.
+            if (deployment != null && deployOutcome != DeployOutcome.Success) Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                 AppSectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (deployOutcome == null) {
                         Text("Ожидает установки", style = MaterialTheme.typography.bodyMedium)
@@ -373,26 +375,26 @@ private fun ServerOverviewScreen(
                     }
                 }
             }
-            if (deployment != null && (deployOutcome == null || deployOutcome == DeployOutcome.InProgress)) return@LazyColumn
-            item {
-                ServerActionCard(
-                    icon = Icons.Filled.People,
-                    title = "Пользователи и подписки",
-                    description = "Доступы, лимиты устройств и сроки действия",
-                    onClick = onOpenAccess,
-                )
+            if (deployment != null && (deployOutcome == null || deployOutcome == DeployOutcome.InProgress)) return@Column
+        var section by rememberSaveable(server.id) { mutableIntStateOf(0) }
+        ScrollableTabRow(
+            selectedTabIndex = section,
+            edgePadding = 20.dp,
+            containerColor = Color.Transparent,
+            divider = {},
+        ) {
+            SERVER_SECTIONS.forEachIndexed { index, title ->
+                Tab(selected = section == index, onClick = { section = index }, text = { Text(title) })
             }
-            item {
-                ServerActionCard(
-                    icon = Icons.Filled.Settings,
-                    title = "Установить / обновить MRTT",
-                    description = "Установка на VPS через SSH",
-                    onClick = onInstall,
-                )
-            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (section == 3) ServerCascadeSection(server, servers)
+            else key(section) { AccessListScreen(server = server, servers = servers, onBack = onBack, section = section) }
         }
     }
 }
+
+private val SERVER_SECTIONS = listOf("Конфиги", "Подписки", "Аккаунты", "Каскад")
 
 @Composable
 private fun ServerActionCard(

@@ -3,6 +3,12 @@ package com.wdtt.client.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -146,4 +152,54 @@ internal fun ServerCascadeDialog(entry: ManagedServer, servers: List<ManagedServ
         },
         dismissButton = { TextButton(enabled = !busy, onClick = { if (confirmRemove) confirmRemove = false else onClose() }) { Text("Отмена") } },
     )
+}
+
+/** Вкладка «Каскад» экрана сервера: что сейчас выходной IP и кнопка настройки. */
+@Composable
+internal fun ServerCascadeSection(entry: ManagedServer, servers: List<ManagedServer>) {
+    val context = LocalContext.current
+    var opened by remember { mutableStateOf(false) }
+    var status by remember(entry.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(entry.id, opened) {
+        if (opened) return@LaunchedEffect
+        status = null
+        status = try {
+            val output = withContext(Dispatchers.IO) {
+                val script = context.assets.open("cascade-deploy.sh").bufferedReader().use { it.readText() }
+                ManagedServerSSH.connect(context, entry).use {
+                    it.runRoot("bash -c '" + script.replace("'", "'\"'\"'") + "' mrtt-cascade status")
+                }
+            }
+            val lines = output.lines()
+            val peer = lines.getOrNull(1).orEmpty()
+            val exit = servers.firstOrNull { PeerAddress.host(it.ip) == peer.substringBeforeLast(':') }
+                ?.let { it.name.ifBlank { it.ip } } ?: peer
+            when (lines.firstOrNull()) {
+                "active" -> "Включён: клиенты выходят в интернет через $exit."
+                "blocked" -> "Включён, но $exit не отвечает. Выход закрыт, пока связь не восстановится."
+                else -> "Выключен: клиенты выходят в интернет через этот сервер."
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "Не удалось узнать состояние каскада. Проверьте SSH и установку MRTT."
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppSectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Каскад", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(status ?: "Проверяем каскад…", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Сервер подключается к выходному VPS по протоколу MRTT напрямую, без TURN. Выходной IP меняется у всех конфигов этого сервера.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { opened = true }, enabled = status != null, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
+                Text("Настроить каскад")
+            }
+        }
+    }
+    if (opened) ServerCascadeDialog(entry, servers) { opened = false }
 }
