@@ -520,6 +520,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             port = serverPort,
             peerPort = if (server.manualPortsEnabled) server.dtlsPort else 56000,
             adminPassword = deployMainPassword,
+            access = serverAccessJson(server),
             onDismiss = { detailsEntry = null },
             onEntryUpdated = { updated ->
                 detailsEntry = updated
@@ -801,6 +802,7 @@ private fun PasswordDetailsSheet(
     port: Int,
     peerPort: Int,
     adminPassword: String,
+    access: String,
     onDismiss: () -> Unit,
     onEntryUpdated: (AdminApiClient.AdminPassword) -> Unit,
     onError: (String) -> Unit,
@@ -814,7 +816,7 @@ private fun PasswordDetailsSheet(
 
     val link by produceState<String?>(null, entry, host, peerPort) {
         value = withContext(Dispatchers.IO) {
-            accessProfileLink(entry, host, peerPort)
+            accessProfileLink(entry, host, peerPort, access)
         }
     }
     val mrttLink = link ?: return
@@ -949,12 +951,23 @@ private fun PasswordDetailsSheet(
     }
 }
 
-internal fun accessProfileLink(entry: AdminApiClient.AdminPassword, host: String, peerPort: Int): String {
+internal fun accessProfileLink(entry: AdminApiClient.AdminPassword, host: String, peerPort: Int, access: String = ""): String {
     val hostname = PeerAddress.host(host).removeSurrounding("[", "]")
     val address = if (':' in hostname) "[$hostname]" else hostname
     val name = entry.label.ifBlank { "MRTT $hostname" }
     return LegacyMrttLink.shareProfile(ConnectionProfile("", name, "$address:$peerPort", "", 9, 9000,
-        entry.password, diagKey = entry.diagKey))
+        entry.password, diagKey = entry.diagKey, serverAccess = access))
+}
+
+/**
+ * Что кладётся в ссылку конфига, чтобы получать TURN без прямой связи с VPS:
+ * отпечаток сертификата API и параметры DNS-туннеля, если он установлен.
+ */
+internal fun serverAccessJson(server: ManagedServer): String {
+    if (server.adminCertPin.isBlank()) return ""
+    val access = org.json.JSONObject().put("pin", server.adminCertPin)
+    if (server.dnsDomain.isNotBlank() && server.dnsKey.isNotBlank()) access.put("dns", server.dnsDomain).put("dk", server.dnsKey)
+    return access.toString()
 }
 
 @Composable

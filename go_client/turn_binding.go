@@ -24,11 +24,14 @@ type turnBinding struct {
 	grant    string
 	peer     string
 	client   *http.Client
+	// dns, when the config has a DNS tunnel, carries every binding request:
+	// on whitelisted networks the VPS is never reachable over HTTPS directly.
+	dns *dnsTunnel
 }
 
 var activeTurnBinding *turnBinding
 
-func loadTurnBinding(peer string) (*turnBinding, error) {
+func loadTurnBinding(peer string, networkDNS []string) (*turnBinding, error) {
 	provider := os.Getenv("MRTT_BINDING_PROVIDER")
 	endpoint := os.Getenv("MRTT_BINDING_URL")
 	grant := os.Getenv("MRTT_BINDING_GRANT")
@@ -74,12 +77,41 @@ func loadTurnBinding(peer string) (*turnBinding, error) {
 		}
 		client.Transport = transport
 	}
-	return &turnBinding{provider, endpoint, grant, peer, client}, nil
+	dns, err := loadDNSTunnel(networkDNS)
+	if err != nil {
+		return nil, err
+	}
+	if dns != nil {
+		if os.Getenv("MRTT_BINDING_PIN") == "" {
+			// Without the pinned certificate nothing proves the DNS path ends at our server.
+			return nil, errors.New("для DNS-туннеля в профиле нет отпечатка сертификата сервера")
+		}
+		client.Timeout = 90 * time.Second // the first request also waits for the DNS session
+	}
+	return &turnBinding{provider: provider, endpoint: endpoint, grant: grant, peer: peer, client: client, dns: dns}, nil
+}
+
+// warmUp raises the DNS tunnel ahead of time, so its setup is not counted as
+// latency by whatever measures the first request.
+func (b *turnBinding) warmUp(ctx context.Context) error {
+	if b == nil || b.dns == nil {
+		return nil
+	}
+	_, err := b.dns.start(ctx)
+	return err
 }
 
 func (b *turnBinding) credentials(ctx context.Context) (string, string, []string, error) {
+	endpoint := b.endpoint
+	if b.dns != nil {
+		viaDNS, err := b.dns.start(ctx)
+		if err != nil {
+			return "", "", nil, err
+		}
+		endpoint = viaDNS
+	}
 	payload, _ := json.Marshal(map[string]string{"provider": b.provider, "peer": b.peer})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", "", nil, errors.New("неверный адрес сервера привязки TURN")
 	}
@@ -87,6 +119,9 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.client.Do(req)
 	if err != nil {
+		if b.dns != nil {
+			return "", "", nil, errors.New("сервер привязки не ответил через DNS-туннель или не прошёл проверку TLS")
+		}
 		return "", "", nil, errors.New("сервер привязки TURN недоступен или не прошёл проверку TLS")
 	}
 	defer resp.Body.Close()

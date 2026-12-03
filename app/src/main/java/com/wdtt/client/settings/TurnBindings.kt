@@ -50,21 +50,34 @@ internal class TurnBindingConfig private constructor(
     val grant: String,
     val workers: Int,
     val pin: String,
+    /** DNS-туннель до сервера привязки, когда VPS напрямую недоступен (белые списки). */
+    val dnsDomain: String = "",
+    val dnsKey: String = "",
 ) {
     fun workerCount(requested: Int): Int = requested.coerceIn(1, workers)
     val label: String get() = if (provider == "max") "Серверная привязка MAX" else "Серверная привязка VK"
 
-    fun applyTo(environment: MutableMap<String, String>) {
+    val hasDnsTunnel: Boolean get() = dnsDomain.isNotEmpty() && dnsKey.isNotEmpty()
+
+    /** [nativeLibraryDir] — где лежит клиент DNS-туннеля (libmdtt.so). */
+    fun applyTo(environment: MutableMap<String, String>, nativeLibraryDir: String) {
         environment["MRTT_BINDING_PROVIDER"] = provider
         environment["MRTT_BINDING_URL"] = endpoint
         environment["MRTT_BINDING_GRANT"] = grant
         if (pin.isNotEmpty()) environment["MRTT_BINDING_PIN"] = pin
+        if (dnsDomain.isNotEmpty() && dnsKey.isNotEmpty()) {
+            environment["MRTT_BINDING_DNS_DOMAIN"] = dnsDomain
+            environment["MRTT_BINDING_DNS_KEY"] = dnsKey
+            environment["MRTT_DNS_TUNNEL_BIN"] = "$nativeLibraryDir/libmdtt.so"
+        }
     }
 
     fun encode(): String = JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
-        .put("grant", grant).put("workers", workers).put("pin", pin).toString()
+        .put("grant", grant).put("workers", workers).put("pin", pin).put("dns", dnsDomain).put("dk", dnsKey).toString()
 
     companion object {
+        val DNS_DOMAIN = Regex("""([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}""")
+
         fun parse(text: String): TurnBindingConfig {
             require(text.length <= 4096)
             val json = JSONObject(text)
@@ -74,6 +87,8 @@ internal class TurnBindingConfig private constructor(
             val grant = json.getString("grant")
             val workers = json.optInt("workers", 20)
             val pin = json.optString("pin")
+            val dnsDomain = json.optString("dns")
+            val dnsKey = json.optString("dk")
             val url = URI(endpoint)
             val target = URI("udp://$peer")
             require(
@@ -83,9 +98,11 @@ internal class TurnBindingConfig private constructor(
                     url.scheme == "https" && url.host != null && url.rawUserInfo == null &&
                     url.rawPath == "/api/turn-binding" && url.rawQuery == null && url.rawFragment == null &&
                     grant.matches(Regex("[A-Za-z0-9_-]{43}")) &&
-                    (pin.isEmpty() || pin.startsWith("sha256/") && Base64.getDecoder().decode(pin.removePrefix("sha256/")).size == 32)
+                    (pin.isEmpty() || pin.startsWith("sha256/") && Base64.getDecoder().decode(pin.removePrefix("sha256/")).size == 32) &&
+                    (dnsDomain.isEmpty() || dnsDomain.length <= 120 && dnsDomain.matches(DNS_DOMAIN) &&
+                        dnsKey.matches(Regex("[A-Za-z0-9+/=_-]{16,128}")))
             )
-            return TurnBindingConfig(provider, peer, endpoint, grant, workers, pin)
+            return TurnBindingConfig(provider, peer, endpoint, grant, workers, pin, dnsDomain, dnsKey)
         }
     }
 }
@@ -195,14 +212,20 @@ internal class TurnBindings(context: Context) {
 
     /** Серверная привязка из обычной ссылки конфига: ключ выводится из пароля, сервер решает, какой аккаунт выдать. */
     private suspend fun derivedOptions(profileId: String, peer: String): ProfileTurnBindings? {
-        val password = profiles.getProfileOnce(profileId)?.password?.takeIf(String::isNotBlank) ?: return null
+        val profile = profiles.getProfileOnce(profileId) ?: return null
+        val password = profile.password.takeIf(String::isNotBlank) ?: return null
         val host = PeerAddress.host(peer).removeSurrounding("[", "]")
         val address = if (':' in host) "[$host]" else host
-        val pin = serverCertificatePin(host, BINDING_PORT)
+        // Ссылка несёт отпечаток сертификата и DNS-туннель: в белых списках VPS напрямую недоступен.
+        val access = runCatching { JSONObject(profile.serverAccess) }.getOrNull()
+        val pin = access?.optString("pin")?.takeIf { it.startsWith("sha256/") } ?: serverCertificatePin(host, BINDING_PORT)
+        val dnsDomain = access?.optString("dns").orEmpty()
+        val dnsKey = access?.optString("dk").orEmpty()
         val grants = listOf("vk", "max").map { provider ->
             TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer)
                 .put("url", "https://$address:$BINDING_PORT/api/turn-binding").put("grant", bindingKey(provider, password))
-                .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS).put("pin", pin).toString())
+                .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS).put("pin", pin)
+                .put("dns", dnsDomain).put("dk", dnsKey).toString())
         }
         val provider = settings.transportProvider(profileId).first() ?: "vk"
         return ProfileTurnBindings(provider, grants, serverSelected = false)

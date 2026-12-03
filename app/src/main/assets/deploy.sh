@@ -22,6 +22,8 @@ readonly DIRECT_PORT="${WDTT_DIRECT_PORT:-}"
 readonly RAW_PORT="${WDTT_RAW_PORT:-}"
 readonly ADMIN_ID="${WDTT_ADMIN_ID:-}"
 readonly DNS_SERVERS="${WDTT_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
+# Домен DNS-туннеля для выдачи TURN в белых списках; пусто — туннель не ставится.
+readonly DNS_TUNNEL_DOMAIN="${WDTT_DNS_TUNNEL_DOMAIN:-}"
 readonly WDTT_IFACE="wdtt0"
 readonly WDTT_CONFIG_DIR="/etc/wdtt"
 readonly WDTT_ACCESS_DB="passwords.json"
@@ -542,6 +544,91 @@ setup_server_secrets() {
     rm -f "$UPLOAD_DIR/wdtt-bot.token"
 }
 
+# ─── DNS-туннель для выдачи TURN (MasterDnsVPN, MIT) ─────────────────────────
+# Сервер отвечает на DNS-запросы своего домена и пересылает каждый поток только
+# на адрес выдачи TURN этого же сервера: через DNS не идёт ничего, кроме неё.
+remove_dns_tunnel() {
+    if [ -f /etc/systemd/system/mdtt.service ]; then
+        systemctl disable --now mdtt >/dev/null 2>&1 || true
+        rm -f /etc/systemd/system/mdtt.service
+        systemctl daemon-reload
+    fi
+    rm -f /usr/local/bin/mdtt-server
+}
+
+setup_dns_tunnel() {
+    if [ -z "$DNS_TUNNEL_DOMAIN" ]; then
+        remove_dns_tunnel
+        rm -rf /etc/mdtt
+        return 0
+    fi
+    prog 0.85 "DNS-туннель..."
+    echo "🌐 DNS-туннель для выдачи TURN: ${DNS_TUNNEL_DOMAIN}"
+    if [[ ! "$DNS_TUNNEL_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || [ ${#DNS_TUNNEL_DOMAIN} -gt 120 ]; then
+        echo "WDTT_DNS_ERROR|Некорректный домен DNS-туннеля"
+        return 0
+    fi
+    [ -f "$UPLOAD_DIR/mdtt-server" ] || { echo "WDTT_DNS_ERROR|Нет сервера DNS-туннеля в установке"; return 0; }
+    local wan address
+    wan=$(detect_wan_interface)
+    address=$(ip -4 -o addr show dev "$wan" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+    [ -n "$address" ] || { echo "WDTT_DNS_ERROR|Не найден IPv4-адрес сервера"; return 0; }
+    # Слушаем только внешний адрес: системный резолвер на 127.0.0.53 не трогаем.
+    if ss -H -lnu "sport = :53" | awk '{print $4}' | grep -Eq "^(0\.0\.0\.0|\*|\[::\]|${address//./\.}):53$" &&
+       ! systemctl is-active --quiet mdtt; then
+        echo "WDTT_DNS_ERROR|Порт 53/udp на ${address} занят другим DNS-сервером"
+        return 0
+    fi
+    install -d -m 0700 /etc/mdtt
+    install -m 0755 "$UPLOAD_DIR/mdtt-server" /usr/local/bin/mdtt-server
+    rm -f "$UPLOAD_DIR/mdtt-server"
+    # 32 hex-символа — ключ AES-256-GCM; сохраняется между переустановками.
+    if [[ ! "$(cat /etc/mdtt/encrypt_key.txt 2>/dev/null)" =~ ^[0-9a-f]{32}$ ]]; then
+        (umask 077; openssl rand -hex 16 | tr -d '\n' > /etc/mdtt/encrypt_key.txt)
+    fi
+    cat > /etc/mdtt/server_config.toml << DNSCFG
+DOMAIN = ["${DNS_TUNNEL_DOMAIN}"]
+PROTOCOL_TYPE = "TCP"
+FORWARD_IP = "127.0.0.1"
+FORWARD_PORT = ${ADMIN_PORT}
+UDP_HOST = "${address}"
+UDP_PORT = 53
+DATA_ENCRYPTION_METHOD = 5
+ENCRYPTION_KEY_FILE = "/etc/mdtt/encrypt_key.txt"
+LOG_LEVEL = "WARN"
+DNSCFG
+    chmod 0600 /etc/mdtt/server_config.toml
+    cat > /etc/systemd/system/mdtt.service << DNSSVC
+[Unit]
+Description=MDTT: DNS tunnel for MRTT TURN credentials
+After=network-online.target wdtt.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/etc/mdtt
+ExecStartPre=-/usr/bin/env bash -c "iptables -C INPUT -p udp --dport 53 -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 53 -m comment --comment ${IPT_COMMENT} -j ACCEPT"
+ExecStart=/usr/local/bin/mdtt-server -config /etc/mdtt/server_config.toml -nowait
+Restart=always
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+DNSSVC
+    systemctl daemon-reload
+    systemctl enable mdtt >/dev/null 2>&1 || true
+    systemctl restart mdtt || true
+    sleep 2
+    if ! systemctl is-active --quiet mdtt; then
+        echo "WDTT_DNS_ERROR|DNS-туннель не запустился: $(journalctl -u mdtt -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)"
+        return 0
+    fi
+    echo "✓ DNS-туннель запущен на ${address}:53/udp"
+    echo "WDTT_DNS_KEY|$(cat /etc/mdtt/encrypt_key.txt)"
+    echo "WDTT_DNS_ADDRESS|${address}"
+}
+
 # ─── Systemd-сервис WDTT ─────────────────────────────────────────────────────
 setup_wdtt_service() {
     prog 0.75 "Сервис..."
@@ -668,6 +755,8 @@ do_uninstall() {
 
     fw_cleanup_wdtt_rules "$(detect_wan_interface)"
 
+    remove_dns_tunnel
+    rm -rf /etc/mdtt
     rm -f /usr/local/bin/wdtt-server
     cleanup_config_dir_keep_access_db
     rm -f /etc/sysctl.d/99-wdtt.conf
@@ -750,6 +839,7 @@ main() {
             setup_admin_tls
             setup_server_secrets
             setup_wdtt_service
+            setup_dns_tunnel
             start_wdtt
             ;;
     esac

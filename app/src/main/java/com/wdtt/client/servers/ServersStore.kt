@@ -45,6 +45,10 @@ data class ManagedServer(
     val dtlsPort: Int = 56000,
     val wgPort: Int = 56001,
     val manualPortsEnabled: Boolean = false,
+    /** Домен DNS-туннеля (делегированный на этот VPS), пусто — туннель не ставится. */
+    val dnsDomain: String = "",
+    /** Ключ DNS-туннеля, его выдаёт установка. */
+    val dnsKey: String = "",
 )
 
 /**
@@ -79,6 +83,8 @@ class ServersStore(context: Context) {
         private fun adminPasswordEncKey(id: String) = stringPreferencesKey("server_admin_password_enc_$id")
         private fun adminApiTokenEncKey(id: String) = stringPreferencesKey("server_admin_api_token_enc_$id")
         private fun adminCertPinKey(id: String) = stringPreferencesKey("server_admin_cert_pin_$id")
+        private fun dnsDomainKey(id: String) = stringPreferencesKey("server_dns_domain_$id")
+        private fun dnsKeyEncKey(id: String) = stringPreferencesKey("server_dns_key_enc_$id")
         private fun dtlsPortKey(id: String) = intPreferencesKey("server_dtls_port_$id")
         private fun wgPortKey(id: String) = intPreferencesKey("server_wg_port_$id")
         private fun manualPortsKey(id: String) = booleanPreferencesKey("server_manual_ports_$id")
@@ -118,6 +124,8 @@ class ServersStore(context: Context) {
             adminPassword = secureStore.decrypt(prefs[adminPasswordEncKey(id)]) ?: "",
             adminApiToken = secureStore.decrypt(prefs[adminApiTokenEncKey(id)]) ?: "",
             adminCertPin = prefs[adminCertPinKey(id)] ?: "",
+            dnsDomain = prefs[dnsDomainKey(id)] ?: "",
+            dnsKey = secureStore.decrypt(prefs[dnsKeyEncKey(id)]) ?: "",
             dtlsPort = prefs[dtlsPortKey(id)] ?: 56000,
             wgPort = prefs[wgPortKey(id)] ?: 56001,
             manualPortsEnabled = prefs[manualPortsKey(id)] ?: false,
@@ -163,6 +171,8 @@ class ServersStore(context: Context) {
             prefs[adminPasswordEncKey(server.id)] = secureStore.encrypt(server.adminPassword)
             prefs[adminApiTokenEncKey(server.id)] = secureStore.encrypt(server.adminApiToken)
             prefs[adminCertPinKey(server.id)] = server.adminCertPin
+            prefs[dnsDomainKey(server.id)] = server.dnsDomain
+            prefs[dnsKeyEncKey(server.id)] = secureStore.encrypt(server.dnsKey)
             prefs[dtlsPortKey(server.id)] = server.dtlsPort
             prefs[wgPortKey(server.id)] = server.wgPort
             prefs[manualPortsKey(server.id)] = server.manualPortsEnabled
@@ -189,6 +199,8 @@ class ServersStore(context: Context) {
             prefs.remove(adminPasswordEncKey(id))
             prefs.remove(adminApiTokenEncKey(id))
             prefs.remove(adminCertPinKey(id))
+            prefs.remove(dnsDomainKey(id))
+            prefs.remove(dnsKeyEncKey(id))
             prefs.remove(dtlsPortKey(id))
             prefs.remove(wgPortKey(id))
             prefs.remove(manualPortsKey(id))

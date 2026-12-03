@@ -181,8 +181,21 @@ val cascadeClientTasks = listOf("amd64", "arm64", "arm").map { arch ->
     }
 }
 
+tasks.register<Exec>("buildMdtt") {
+    group = "build"
+    description = "Build MDTT (libmdtt.so and server assets) for TURN over DNS"
+    workingDir = rootDir
+    commandLine("bash", "scripts/build-mdtt.sh")
+    environment(
+        "TARGET_ABIS",
+        providers.gradleProperty("targetAbis").orNull?.replace(',', ' ')
+            ?: "arm64-v8a armeabi-v7a x86_64",
+    )
+}
+
 tasks.named("preBuild").configure {
     dependsOn("buildNativeLibs")
+    dependsOn("buildMdtt")
     dependsOn(linuxServerTasks)
     dependsOn(cascadeClientTasks)
 }

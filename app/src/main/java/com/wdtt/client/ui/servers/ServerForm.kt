@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wdtt.client.DeployManager
 import com.wdtt.client.ManagedServer
+import com.wdtt.client.TurnBindingConfig
 import com.wdtt.client.ServersStore
 import com.wdtt.client.TunnelService
 import kotlinx.coroutines.CancellationException
@@ -68,7 +69,8 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
         ports.all { it in 1..65535 } &&
         form.adminPassword.length in 1..256 && form.adminPassword.trim() == form.adminPassword &&
         form.adminPassword.none { it == '|' || it.isISOControl() } &&
-        (if (form.sshUseKey) form.sshPrivateKey.isNotBlank() else form.sshPassword.isNotEmpty())
+        (if (form.sshUseKey) form.sshPrivateKey.isNotBlank() else form.sshPassword.isNotEmpty()) &&
+        (form.dnsDomain.isBlank() || validTunnelDomain(form.dnsDomain))
     MrttDialog(
         onDismissRequest = { if (!saving) onClose() },
         title = { Text(if (serverId == null) "Новый сервер" else "Сервер", fontWeight = FontWeight.Bold) },
@@ -98,6 +100,14 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                     ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
                     ServerField(form.dns2, { form = form.copy(dns2 = it) }, "DNS 2", Modifier.weight(1f))
                 }
+                ServerField(form.dnsDomain, { form = form.copy(dnsDomain = it.lowercase().filterNot(Char::isWhitespace).take(120)) },
+                    "Домен DNS-туннеля, например t.example.com")
+                Text(
+                    dnsTunnelHint(form.dnsDomain, form.ip),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (form.dnsDomain.isNotBlank() && !validTunnelDomain(form.dnsDomain)) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         confirmButton = {
@@ -188,4 +198,22 @@ internal fun ServerInstallDialog(server: ManagedServer, uninstall: Boolean = fal
         },
         dismissButton = { TextButton(enabled = !progress, onClick = onClose) { Text("Закрыть") } },
     )
+}
+
+/** Поддомен, который делегируется на VPS: минимум три уровня, например t.example.com. */
+internal fun validTunnelDomain(domain: String): Boolean =
+    domain.matches(TurnBindingConfig.DNS_DOMAIN) && domain.count { it == '.' } >= 2
+
+/** Что создать у регистратора, чтобы DNS-серверы присылали запросы туннеля на этот VPS. */
+internal fun dnsTunnelHint(domain: String, ip: String): String {
+    if (domain.isBlank()) {
+        return "Через MDTT клиенты получают TURN, когда VPS недоступен напрямую (белые списки). Укажите поддомен своего домена."
+    }
+    if (!validTunnelDomain(domain)) return "Нужен поддомен, например t.example.com."
+    val nsHost = domain.substringBefore('.') + "-ns." + domain.substringAfter('.')
+    val address = ip.takeIf { it.matches(Regex("""[0-9.]+""")) } ?: "IP сервера"
+    return "У регистратора добавьте две записи:
+A  $nsHost → $address
+NS $domain → $nsHost
+MDTT поставится при установке MRTT."
 }

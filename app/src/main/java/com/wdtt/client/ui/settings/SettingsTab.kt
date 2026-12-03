@@ -123,6 +123,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                 else -> null
             }
             warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (serverSelected && binding?.hasDnsTunnel == true) MdttDnsChoice(store, enabled)
             if (binding != null) {
                 TextButton(enabled = enabled && bindingMatches && !checking, onClick = {
                     val id = profileId
@@ -338,6 +339,31 @@ private fun SocksOptions(store: SettingsStore, enabled: Boolean) {
                     edit = false
                 }) { Text("Сохранить") }
         }, dismissButton = { TextButton(onClick = { edit = false }) { Text("Отмена") } })
+    }
+}
+
+/** Через какие DNS-серверы MDTT получает TURN, когда VPS напрямую недоступен. */
+@Composable
+private fun MdttDnsChoice(store: SettingsStore, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
+    val preset by store.mdttDns.collectAsStateWithLifecycle(initialValue = "operator")
+    val custom by store.mdttDnsCustom.collectAsStateWithLifecycle(initialValue = "")
+    var editing by remember { mutableStateOf(false) }
+    MrttChoice("DNS для MDTT", preset, listOf("operator" to "Оператор", "yandex" to "Яндекс", "google" to "Google",
+        "cloudflare" to "Cloudflare", "custom" to "Свой"), enabled) {
+        if (it == "custom") editing = true else scope.launch { store.saveMdttDns(it) }
+    }
+    Text("TURN приходит через DNS-туннель MDTT. «Оператор» — DNS вашей сети, он работает и в белых списках.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (editing) {
+        var input by remember { mutableStateOf(custom) }
+        MrttDialog(onDismissRequest = { editing = false }, title = { Text("DNS для MDTT") },
+            text = { SettingsField(input, { input = it }, "IP-адреса через запятую") },
+            confirmButton = { TextButton(enabled = SettingsStore.normalizeGoDnsServers(input).isNotBlank(), onClick = {
+                scope.launch { store.saveMdttDns("custom", input) }
+                editing = false
+            }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Отмена") } })
     }
 }
 

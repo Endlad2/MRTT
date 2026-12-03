@@ -674,7 +674,9 @@ object TunnelManager {
                 val env = pb.environment()
                 env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
                 if (binding != null) {
-                    binding.applyTo(env)
+                    binding.applyTo(env, context.applicationInfo.nativeLibraryDir)
+                    if (binding.hasDnsTunnel) SettingsStore(context).mdttResolvers().takeIf(String::isNotBlank)
+                        ?.let { env["MRTT_DNS_TUNNEL_RESOLVERS"] = it }
                 }
 
                 process = pb.start()

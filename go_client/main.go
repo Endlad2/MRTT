@@ -210,7 +210,7 @@ func main() {
 		}
 		return
 	}
-	binding, err := loadTurnBinding(*peerAddr)
+	binding, err := loadTurnBinding(*peerAddr, parseDNSFallback(*dnsFallback))
 	if err != nil {
 		log.Fatal(err)
 	}

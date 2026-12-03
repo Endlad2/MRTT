@@ -62,6 +62,9 @@ private data class DeployResult(
     val adminApiToken: String = "",
     val adminCertPin: String = "",
     val message: String = "",
+    /** Ключ MDTT, если DNS-туннель встал; иначе пусто и [dnsError] — почему. */
+    val dnsKey: String = "",
+    val dnsError: String = "",
 )
 
 private fun generateAdminApiToken(): String {
@@ -479,6 +482,7 @@ private suspend fun performDeploy(
     mainPass: String, adminId: String, botToken: String,
     adminApiToken: String,
     dtlsPort: Int, wgPort: Int, directPort: Int?, rawPort: Int?, dns1: String, dns2: String,
+    dnsTunnelDomain: String,
     onProgress: (Float, String) -> Unit
 ): DeployResult = withContext(Dispatchers.IO) {
     var session: Session? = null
@@ -505,11 +509,15 @@ private suspend fun performDeploy(
         val scriptFile = File(staging, "deploy.sh")
         val serverFile = File(staging, "wdtt-server")
         val adminTokenFile = File(staging, "wdtt-admin.token")
+        val mdttFile = File(staging, "mdtt-server")
         val mainPasswordFile = File(staging, "wdtt-main.password")
         val botTokenFile = File(staging, "wdtt-bot.token")
         try {
             context.assets.open("deploy.sh").use { inp -> FileOutputStream(scriptFile).use { out -> inp.copyTo(out) } }
             context.assets.open("server-linux-$serverArch").use { inp -> FileOutputStream(serverFile).use { out -> inp.copyTo(out) } }
+            if (dnsTunnelDomain.isNotBlank()) {
+                context.assets.open("mdtt-server-linux-$serverArch").use { inp -> FileOutputStream(mdttFile).use { out -> inp.copyTo(out) } }
+            }
             FileOutputStream(adminTokenFile).use { it.write(adminApiToken.toByteArray(Charsets.UTF_8)) }
             FileOutputStream(mainPasswordFile).use { it.write(mainPass.toByteArray(Charsets.UTF_8)) }
             FileOutputStream(botTokenFile).use { it.write(botToken.toByteArray(Charsets.UTF_8)) }
@@ -533,14 +541,14 @@ private suspend fun performDeploy(
                 remoteStaging = it
             }
         }
-        for (file in listOf(scriptFile, serverFile, adminTokenFile, mainPasswordFile, botTokenFile)) {
+        for (file in listOf(scriptFile, serverFile, adminTokenFile, mainPasswordFile, botTokenFile, mdttFile).filter { it.exists() }) {
             runInterruptible { ssh.upload(file, "$remoteDir/${file.name}") }
         }
 
         onProgress(0.08f, "Установка...")
         val directPortEnv = if (directPort != null) "WDTT_DIRECT_PORT=$directPort " else ""
         val rawPortEnv = if (rawPort != null) "WDTT_RAW_PORT=$rawPort " else ""
-        val install = "env WDTT_UPLOAD_DIR=$remoteDir WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port ${directPortEnv}${rawPortEnv}bash $remoteDir/deploy.sh"
+        val install = "env WDTT_UPLOAD_DIR=$remoteDir WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port WDTT_DNS_TUNNEL_DOMAIN=${shellQuote(dnsTunnelDomain)} ${directPortEnv}${rawPortEnv}bash $remoteDir/deploy.sh"
         // Closing the SSH input stops the installer and its subprocesses, not just the local progress reader.
         val watchedInstall = """
             exec 3<&0
@@ -566,7 +574,10 @@ private suspend fun performDeploy(
         if (output.contains("WDTT_DEPLOY_OK") && certPin.isNotBlank()) {
             status = "success"
             TunnelManager.addDeploySuccessLog("Деплой успешно завершен. Сервис активен.")
-            return@withContext DeployResult(true, adminApiToken, certPin)
+            val dnsKey = Regex("""WDTT_DNS_KEY\|([0-9a-f]{32})""").find(output)?.groupValues?.get(1).orEmpty()
+            val dnsError = Regex("""WDTT_DNS_ERROR\|(.{1,200})""").find(output)?.groupValues?.get(1).orEmpty()
+            if (dnsError.isNotBlank()) TunnelManager.addDeployErrorLog("DNS-туннель MDTT не установлен: $dnsError")
+            return@withContext DeployResult(true, adminApiToken, certPin, dnsKey = dnsKey, dnsError = dnsError)
         } else if (output.contains("CreateTUN") && output.contains("operation not permitted")) {
             DeployManager.writeError("Server cannot create TUN: operation not permitted")
             status = "Сервер не смог создать TUN-интерфейс"
@@ -664,6 +675,7 @@ internal suspend fun performMultiDeploy(
                 rawPort = effectiveRawPort,
                 dns1 = server.dns1,
                 dns2 = server.dns2,
+                dnsTunnelDomain = server.dnsDomain,
                 onProgress = { p, s -> DeployManager.updateProgress(p, s) }
             )
             if (result.success) {
@@ -671,6 +683,7 @@ internal suspend fun performMultiDeploy(
                     server.copy(
                         adminApiToken = result.adminApiToken,
                         adminCertPin = result.adminCertPin,
+                        dnsKey = result.dnsKey,
                     )
                 )
             }

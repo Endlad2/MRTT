@@ -29,7 +29,7 @@ func TestBindingUsesPinnedCertificate(t *testing.T) {
 		t.Setenv("MRTT_BINDING_URL", server.URL+"/api/turn-binding")
 		t.Setenv("MRTT_BINDING_GRANT", grant)
 		t.Setenv("MRTT_BINDING_PIN", "sha256/"+base64.StdEncoding.EncodeToString(pin[:]))
-		binding, err := loadTurnBinding("example.test:56000")
+		binding, err := loadTurnBinding("example.test:56000", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

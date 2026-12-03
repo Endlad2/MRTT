@@ -57,6 +57,7 @@ internal object LegacyMrttLink {
                 listenPort = fields["client"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 9000,
                 password = password,
                 diagKey = fields["dk"].orEmpty().take(512),
+                serverAccess = fields["sa"].orEmpty().take(2048).takeIf { runCatching { org.json.JSONObject(it) }.isSuccess }.orEmpty(),
                 importedBinding = binding,
             )
         }.getOrNull()
@@ -72,6 +73,7 @@ internal object LegacyMrttLink {
             "host" to requireNotNull(address.host), "peer" to address.port.toString(), "password" to profile.password,
             "client" to profile.listenPort.toString(), "workers" to profile.workersPerHash.toString())
         if (profile.diagKey.isNotBlank()) fields["dk"] = profile.diagKey
+        if (profile.serverAccess.isNotBlank()) fields["sa"] = profile.serverAccess
         if (binding != null) fields["binding"] = binding.encode()
         val query = fields.entries.joinToString("&") { (key, value) -> "$key=${URLEncoder.encode(value, "UTF-8")}" }
         return (SCHEME + encrypt("connect?$query")).also { require(importProfile(it) != null) }

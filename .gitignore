@@ -54,3 +54,4 @@ wg-turn-client
 .keys/
 .gradle-home/
 app/src/main/assets/cascade-linux-*
+app/src/main/assets/mdtt-server-linux-*

@@ -30,6 +30,11 @@ data class ConnectionProfile(
     val useGlobalHashes: Boolean = vkHashes.isBlank(),
     /** Ключ диагностики сервера (dk= из ссылки бота), пусто — нет. */
     val diagKey: String = "",
+    /**
+     * Как достучаться до сервера за серверной привязкой без прямого доступа к VPS:
+     * JSON {"pin": отпечаток сертификата API, "dns": домен DNS-туннеля, "dk": ключ DNS-туннеля}.
+     */
+    val serverAccess: String = "",
     @Transient internal val importedBinding: String? = null,
 )
 
@@ -70,6 +75,7 @@ class ProfilesStore(context: Context) {
         private fun trafficKey(id: String) = androidx.datastore.preferences.core.doublePreferencesKey("profile_traffic_$id")
         private fun groupIdKey(id: String) = stringPreferencesKey("profile_group_id_$id")
         private fun diagKeyKey(id: String) = stringPreferencesKey("profile_diag_key_enc_$id")
+        private fun serverAccessKey(id: String) = stringPreferencesKey("profile_server_access_enc_$id")
         private fun bindingKey(id: String) = stringPreferencesKey("profile_turn_binding_enc_$id")
 
         private const val GROUPS_IDS_KEY = "groups_ids"
@@ -111,7 +117,8 @@ class ProfilesStore(context: Context) {
                 val groupId = prefs[groupIdKey(id)] ?: ""
                 val useGlobal = prefs[useGlobalHashesKey(id)] ?: true
                 val diagKey = secureStore.decrypt(prefs[diagKeyKey(id)] ?: "") ?: ""
-                list.add(ConnectionProfile(id, name, peer, hashes, workers, port, pass, traffic, groupId, useGlobal, diagKey))
+                val access = secureStore.decrypt(prefs[serverAccessKey(id)] ?: "") ?: ""
+                list.add(ConnectionProfile(id, name, peer, hashes, workers, port, pass, traffic, groupId, useGlobal, diagKey, access))
             }
             list
         }
@@ -367,6 +374,8 @@ class ProfilesStore(context: Context) {
             } else {
                 prefs[diagKeyKey(profile.id)] = secureStore.encrypt(profile.diagKey)
             }
+            // Пустое значение не стирает сохранённое: формы правки профиля его не знают.
+            if (profile.serverAccess.isNotBlank()) prefs[serverAccessKey(profile.id)] = secureStore.encrypt(profile.serverAccess)
         }
     }
 
@@ -396,6 +405,7 @@ class ProfilesStore(context: Context) {
             prefs.remove(trafficKey(id))
             prefs.remove(groupIdKey(id))
             prefs.remove(diagKeyKey(id))
+            prefs.remove(serverAccessKey(id))
             prefs.remove(bindingKey(id))
         }
     }
@@ -473,7 +483,8 @@ class ProfilesStore(context: Context) {
         val groupId = prefs[groupIdKey(id)] ?: ""
         val useGlobal = prefs[useGlobalHashesKey(id)] ?: hashes.isBlank()
         val diagKey = secureStore.decrypt(prefs[diagKeyKey(id)] ?: "") ?: ""
-        return ConnectionProfile(id, name, peer, hashes, workers, port, pass, traffic, groupId, useGlobal, diagKey)
+        val access = secureStore.decrypt(prefs[serverAccessKey(id)] ?: "") ?: ""
+        return ConnectionProfile(id, name, peer, hashes, workers, port, pass, traffic, groupId, useGlobal, diagKey, access)
     }
 
     suspend fun incrementProfileTraffic(id: String, additionalTrafficMb: Double) = withContext(Dispatchers.IO) {

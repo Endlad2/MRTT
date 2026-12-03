@@ -99,7 +99,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             try {
                                 val link = withContext(Dispatchers.IO) {
                                     val links = members.map { entry ->
-                                        entry.label to accessProfileLink(entry, server.ip, port)
+                                        entry.label to accessProfileLink(entry, server.ip, port, serverAccessJson(server))
                                     }
                                     LegacyMrttLink.shareSubscription(subscription.name, links)
                                 }
@@ -160,7 +160,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                                         bindConfigAccounts(context, server, selection, days, entry.password)
                                     }
                                     val port = if (server.manualPortsEnabled) server.dtlsPort else 56000
-                                    links[entry.password] = accessProfileLink(entry, server.ip, port)
+                                    links[entry.password] = accessProfileLink(entry, server.ip, port, serverAccessJson(server))
                                     val current = limits.configs[entry.password].orEmpty()
                                     for ((name, workers) in listOf("vk" to vkWorkers, "max" to maxWorkers)) {
                                         if (workers != (current[name] ?: 0)) setConfigWorkerLimit(context, server, entry.password, name, workers)

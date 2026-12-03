@@ -79,7 +79,9 @@ object PingHelper {
             processBuilder.redirectErrorStream(true) // Merge stderr into stdout
             val env = processBuilder.environment()
             env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
-            binding?.applyTo(env)
+            binding?.applyTo(env, context.applicationInfo.nativeLibraryDir)
+            if (binding?.hasDnsTunnel == true) SettingsStore(context).mdttResolvers().takeIf(String::isNotBlank)
+                ?.let { env["MRTT_DNS_TUNNEL_RESOLVERS"] = it }
 
             val pingProcess = processBuilder.start()
             process = pingProcess
@@ -108,6 +110,7 @@ object PingHelper {
             // Wait for process with timeout
             var exitVal = -1
             try {
+                // Задержку клиент меряет после получения TURN: подъём MDTT в неё не входит.
                 withTimeout(45_000L) {
                     while (pingProcess.isAlive) {
                         delay(100)

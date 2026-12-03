@@ -100,6 +100,9 @@ class SettingsStore(context: Context) {
         private val VK_AUTH_MODE = stringPreferencesKey("vk_auth_mode") // "account" or "anonymous"
         private val VK_ANON_PATH = stringPreferencesKey("vk_anon_path") // "vkcalls" or "legacy"
         private val GO_DNS_PRESET = stringPreferencesKey("go_dns_preset") // yandex/cloudflare/google/custom
+        /** Через какие DNS-серверы MDTT получает TURN: operator/yandex/google/cloudflare/custom. */
+        private val MDTT_DNS = stringPreferencesKey("mdtt_dns")
+        private val MDTT_DNS_CUSTOM = stringPreferencesKey("mdtt_dns_custom")
         private val GO_DNS_CUSTOM = stringPreferencesKey("go_dns_custom")
         private val GO_DNS_DOH_CUSTOM = stringPreferencesKey("go_dns_doh_custom")
         private val OBFS_MODE = stringPreferencesKey("obfs_mode") // "audio" or "video"
@@ -464,6 +467,27 @@ class SettingsStore(context: Context) {
     val vkAnonPath: Flow<String> = dataStore.data.map { it[VK_ANON_PATH] ?: "vkcalls" }
     val goDnsPreset: Flow<String> = dataStore.data.map { normalizeGoDnsPreset(it[GO_DNS_PRESET]) }
     val goDnsCustom: Flow<String> = dataStore.data.map { it[GO_DNS_CUSTOM] ?: "" }
+    val mdttDns: Flow<String> = dataStore.data.map { it[MDTT_DNS] ?: "operator" }
+    val mdttDnsCustom: Flow<String> = dataStore.data.map { it[MDTT_DNS_CUSTOM] ?: "" }
+
+    suspend fun saveMdttDns(preset: String, custom: String? = null) {
+        dataStore.edit { prefs ->
+            prefs[MDTT_DNS] = preset.takeIf { it in listOf("operator", "yandex", "google", "cloudflare", "custom") } ?: "operator"
+            if (custom != null) prefs[MDTT_DNS_CUSTOM] = normalizeGoDnsServers(custom)
+        }
+    }
+
+    /**
+     * DNS-серверы для MDTT через запятую; пусто — DNS текущей сети и Яндекс
+     * (сеть оператора пропускает свой DNS даже в белых списках).
+     */
+    suspend fun mdttResolvers(): String = when (mdttDns.first()) {
+        "yandex" -> "77.88.8.8,77.88.8.1"
+        "google" -> "8.8.8.8,8.8.4.4"
+        "cloudflare" -> "1.1.1.1,1.0.0.1"
+        "custom" -> normalizeGoDnsServers(mdttDnsCustom.first())
+        else -> ""
+    }
     val goDnsDohCustom: Flow<String> = dataStore.data.map { it[GO_DNS_DOH_CUSTOM] ?: "" }
     val obfsMode: Flow<String> = dataStore.data.map { normalizeObfsMode(it[OBFS_MODE]) }
     /** "admin" показывает вкладку Деплой; "user" скрывает. По умолчанию admin. */
