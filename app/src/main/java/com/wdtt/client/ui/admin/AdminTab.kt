@@ -81,11 +81,11 @@ import com.wdtt.client.WDTTColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
@@ -121,6 +121,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     var subscriptionsSelected by rememberSaveable { mutableStateOf(false) }
     var createSubscriptionOnEntry by remember { mutableStateOf(false) }
     var showCreateMenu by remember { mutableStateOf(false) }
+    var showOwner by remember { mutableStateOf(false) }
     val back = {
         when {
             providerAction == "accounts" -> providerAction = ""
@@ -130,13 +131,13 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     }
     BackHandler(enabled = subscriptionsSelected || providerAction == "accounts", onBack = back)
 
-    val filteredPasswords = remember(passwords, searchQuery) {
+    val filteredPasswords = remember(passwords, searchQuery, server.adminPassword) {
         val q = searchQuery.trim()
-        if (q.isBlank()) passwords else passwords.filter { entry ->
-            entry.label.contains(q, ignoreCase = true) ||
-                entry.password.contains(q, ignoreCase = true)
-        }
+        passwords.filter { entry -> entry.password != server.adminPassword &&
+            (q.isBlank() || entry.label.contains(q, ignoreCase = true) || entry.password.contains(q, ignoreCase = true))
+        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { entry: AdminApiClient.AdminPassword -> entry.label }.thenBy { it.password })
     }
+    val showOwnerCard = server.adminPassword.isNotBlank() && "Главный профиль".contains(searchQuery.trim(), ignoreCase = true)
 
     fun refresh() {
         if (deployIp.isBlank() || deployMainPassword.isBlank() || adminCertPin.isBlank()) return
@@ -231,7 +232,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     }
                     if (providerAction != "accounts") Box {
                         IconButton(onClick = { showCreateMenu = true }) { Icon(Icons.Filled.Add, "Создать") }
-                        DropdownMenu(expanded = showCreateMenu, onDismissRequest = { showCreateMenu = false }) {
+                        MrttMenu(expanded = showCreateMenu, onDismissRequest = { showCreateMenu = false }) {
                             DropdownMenuItem(text = { Text("Создать конфиг") }, onClick = {
                                 showCreateMenu = false
                                 showCreateSheet = true
@@ -245,7 +246,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     }
                     if (providerAction != "accounts" && !subscriptionsSelected) Box {
                         IconButton(onClick = { showActions = true }) { Icon(Icons.Filled.MoreVert, "Действия") }
-                        DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                        MrttMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
                             DropdownMenuItem(text = { Text("Подписки") }, onClick = {
                                 showActions = false
                                 createSubscriptionOnEntry = false
@@ -307,7 +308,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
-                } else if (passwords.isEmpty()) {
+                } else if (passwords.isEmpty() && !showOwnerCard) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -321,7 +322,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                } else if (filteredPasswords.isEmpty()) {
+                } else if (filteredPasswords.isEmpty() && !showOwnerCard) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -341,11 +342,19 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (showOwnerCard) item(key = "owner") {
+                            AppSectionCard(modifier = Modifier.clickable { showOwner = true }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Главный профиль", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Владелец · Без лимита устройств", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         items(filteredPasswords, key = { it.password }) { entry ->
                             AdminPasswordCard(
                                 entry = entry,
                                 isBusy = busyPassword == entry.password,
                                 onOpenDetails = { detailsEntry = entry },
+                                onEdit = { editEntry = entry },
                                 onToggleActive = {
                                     busyPassword = entry.password
                                     scope.launch {
@@ -354,11 +363,13 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                         } else {
                                             AdminApiClient.deactivatePassword(deployIp, serverPort, deployMainPassword, entry.password)
                                         }
-                                        if (result is AdminApiClient.Result.Failure) {
-                                            errorMessage = result.message
+                                        when (result) {
+                                            is AdminApiClient.Result.Failure -> errorMessage = result.message
+                                            is AdminApiClient.Result.Success -> passwords = passwords.map {
+                                                if (it.password == entry.password) result.value else it
+                                            }
                                         }
                                         busyPassword = null
-                                        refresh()
                                     }
                                 },
                                 onDelete = { pendingDelete = entry },
@@ -375,6 +386,12 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     when (providerAction) {
         "Каскад" -> ServerCascadeDialog(server, servers) { providerAction = "" }
     }
+    if (showOwner) MrttDialog(onDismissRequest = { showOwner = false }, title = { Text("Главный профиль") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${server.ip}:${if (server.manualPortsEnabled) server.dtlsPort else 56000}")
+            Text("Без срока действия и лимита устройств", style = MaterialTheme.typography.bodySmall)
+        }
+    }, confirmButton = { TextButton(onClick = { showOwner = false }) { Text("Готово") } })
 
     if (showCreateSheet) {
         var saving by remember { mutableStateOf(false) }
@@ -418,11 +435,22 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     }
 
     editEntry?.let { entry ->
+        var saving by remember(entry.password) { mutableStateOf(false) }
+        var failure by remember(entry.password) { mutableStateOf("") }
         PasswordFormSheet(
             existing = entry,
+            server = server,
+            saving = saving,
+            failure = failure,
             onDismiss = { editEntry = null },
-            onSubmit = { label, days, maxDevices, _, _ ->
+            onSubmit = { label, days, maxDevices, accounts, provider ->
+                saving = true
+                failure = ""
                 scope.launch {
+                    try {
+                    val remaining = ((entry.expiresAt - System.currentTimeMillis() / 1000 + 86_399) / 86_400).coerceIn(1, 365).toInt()
+                    val replacement = if (accounts.isNotEmpty()) bindAccessLink(context, server, accounts, provider,
+                        label, days ?: remaining, entry.password) else null
                     val result = AdminApiClient.updatePassword(
                         host = deployIp,
                         port = serverPort,
@@ -434,13 +462,18 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         days = days,
                     )
                     if (result is AdminApiClient.Result.Failure) {
-                        errorMessage = result.message
+                        failure = result.message
                     } else {
+                        if (replacement != null) withContext(Dispatchers.IO) {
+                            saveManagedAccessLink(context, server.id, entry.password, replacement)
+                        }
                         editEntry = null
-                        // detailsEntry могла быть открыта под этой формой — обновим её тоже.
-                        (result as? AdminApiClient.Result.Success)?.value?.let { detailsEntry = it }
+                        if (replacement != null) (result as? AdminApiClient.Result.Success)?.value?.let { detailsEntry = it }
+                        refresh()
                     }
-                    refresh()
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { failure = "Не удалось сохранить конфиг. Проверьте SSH и доступность сервера." }
+                    finally { saving = false }
                 }
             }
         )
@@ -455,10 +488,6 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             peerPort = if (server.manualPortsEnabled) server.dtlsPort else 56000,
             adminPassword = deployMainPassword,
             onDismiss = { detailsEntry = null },
-            onEdit = {
-                detailsEntry = null
-                editEntry = entry
-            },
             onEntryUpdated = { updated ->
                 detailsEntry = updated
                 passwords = passwords.map { if (it.password == updated.password) updated else it }
@@ -501,6 +530,7 @@ private fun AdminPasswordCard(
     entry: AdminApiClient.AdminPassword,
     isBusy: Boolean,
     onOpenDetails: () -> Unit,
+    onEdit: () -> Unit,
     onToggleActive: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -514,9 +544,7 @@ private fun AdminPasswordCard(
     val titleText = entry.label.ifBlank { "Конфиг MRTT" }
 
     AppSectionCard(
-        modifier = Modifier
-            .animateContentSize()
-            .clickable(onClick = onOpenDetails),
+        modifier = Modifier.clickable(onClick = onOpenDetails),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
         shadowElevation = 0.dp,
     ) {
@@ -535,18 +563,13 @@ private fun AdminPasswordCard(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (entry.isDeactivated) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusChip("выключен", WDTTColors.warning)
-                    } else if (entry.activeDevices > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusChip("активен", WDTTColors.connected)
-                    }
                 }
+                Text("Конфиг", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = onToggleActive, enabled = !isBusy) {
-                Icon(if (entry.isDeactivated) Icons.Filled.RadioButtonUnchecked else Icons.Filled.CheckCircle,
-                    if (entry.isDeactivated) "Включить" else "Выключить", modifier = Modifier.size(20.dp))
+            Switch(checked = !entry.isDeactivated, onCheckedChange = { onToggleActive() }, enabled = !isBusy,
+                modifier = Modifier.semantics { contentDescription = "Доступ к конфигу" })
+            IconButton(onClick = onEdit, enabled = !isBusy) {
+                Icon(Icons.Filled.Edit, "Редактировать конфиг", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onDelete, enabled = !isBusy) {
                 Icon(Icons.Filled.Delete, "Удалить", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
@@ -686,7 +709,11 @@ private fun PasswordFormSheet(
                 )
             }
 
-            if (server != null) ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+            if (server != null) {
+                ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+                if (isEdit && accounts.isNotEmpty()) Text("Для выбранных аккаунтов будет создана новая ссылка.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
             Button(
                 onClick = {
@@ -698,7 +725,7 @@ private fun PasswordFormSheet(
                     val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
                     onSubmit(label.trim(), days, maxDevices, accounts, provider)
                 },
-                enabled = !saving && label.isNotBlank() && (server == null || accounts.isNotEmpty()),
+                enabled = !saving && label.isNotBlank() && (isEdit || server == null || accounts.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (saving) "Создаём…" else if (isEdit) "Сохранить" else "Создать")
@@ -718,7 +745,6 @@ private fun PasswordDetailsSheet(
     peerPort: Int,
     adminPassword: String,
     onDismiss: () -> Unit,
-    onEdit: () -> Unit,
     onEntryUpdated: (AdminApiClient.AdminPassword) -> Unit,
     onError: (String) -> Unit,
 ) {
@@ -756,13 +782,6 @@ private fun PasswordDetailsSheet(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onEdit) {
-                    Icon(
-                        Icons.Filled.Edit,
-                        contentDescription = "Редактировать",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
 
             Box(

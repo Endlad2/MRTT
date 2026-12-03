@@ -54,6 +54,7 @@ func main() {
 	maxKeyFile := flag.String("provider-key-file", "", "файл ключа шифрования аккаунтов (32 байта в base64)")
 	maxImport := flag.String("provider-import", "", "импортировать аккаунт с указанным ID из stdin и выйти")
 	providerList := flag.Bool("provider-list", false, "вывести идентификаторы привязанных аккаунтов")
+	providerRemove := flag.String("provider-remove", "", "удалить аккаунт и отозвать его привязки")
 	issueBinding := flag.Bool("issue-turn-binding", false, "выдать ключи MRTT по JSON из stdin")
 	flag.StringVar(maxAccounts, "max-accounts-dir", "", "совместимость: --provider-accounts-dir")
 	flag.StringVar(maxKeyFile, "max-key-file", "", "совместимость: --provider-key-file")
@@ -77,7 +78,7 @@ func main() {
 		}
 	}
 	var accountProvider *accountBindingProvider
-	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" || *providerList || *issueBinding {
+	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" || *providerList || *providerRemove != "" || *issueBinding {
 		store, err := openMAXAccountStore(*maxAccounts, *maxKeyFile)
 		if err != nil {
 			log.Fatal(err)
@@ -94,6 +95,15 @@ func main() {
 				log.Fatal(err)
 			}
 			if err := json.NewEncoder(os.Stdout).Encode(accounts); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+		if *providerRemove != "" {
+			if *bindings == "" {
+				log.Fatal("--provider-remove требует --turn-bindings")
+			}
+			if err := store.removeAccount(*bindings, *providerRemove); err != nil {
 				log.Fatal(err)
 			}
 			return

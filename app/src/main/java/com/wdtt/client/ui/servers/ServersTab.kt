@@ -41,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -317,20 +316,15 @@ private fun ServerOverviewScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                DropdownMenu(
+                MrttMenu(
                     expanded = showActions,
                     onDismissRequest = { onShowActions(false) },
-                    modifier = Modifier.width(216.dp).padding(vertical = 4.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 6.dp,
                 ) {
                     DropdownMenuItem(text = { Text("Изменить доступ") }, onClick = {
                         onShowActions(false)
                         onOpenDeploy()
                     })
-                    DropdownMenuItem(text = { Text("Установить / обновить MRTT") }, onClick = {
+                    DropdownMenuItem(text = { Text("Установить / обновить") }, enabled = deployment == null || deployOutcome != null && deployOutcome != DeployOutcome.InProgress, onClick = {
                         onShowActions(false)
                         onInstall()
                     })
@@ -339,22 +333,14 @@ private fun ServerOverviewScreen(
                         onUninstall()
                     })
                     DropdownMenuItem(
-                        modifier = Modifier.heightIn(min = 54.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        text = { Text("Переименовать", fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        text = { Text("Переименовать") },
                         onClick = {
                             onShowActions(false)
                             onRename()
                         },
                     )
                     DropdownMenuItem(
-                        modifier = Modifier.heightIn(min = 54.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        text = { Text("Удалить", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        },
+                        text = { Text("Убрать из списка", color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             onShowActions(false)
                             onDelete()
@@ -376,7 +362,7 @@ private fun ServerOverviewScreen(
                         val title = if (deployOutcome is DeployOutcome.Failed) "Установка не удалась" else "Установка MRTT"
                         MultiDeployStatusRow(title, deployOutcome, showLiveProgress = activeDeployment == server.id)
                     }
-                    if (deployOutcome is DeployOutcome.Failed) {
+                    if (deployOutcome is DeployOutcome.Failed || deployOutcome == DeployOutcome.Cancelled) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onInstall, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Ещё раз") }
                             OutlinedButton(onClick = onOpenDeploy, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Изменить доступ") }

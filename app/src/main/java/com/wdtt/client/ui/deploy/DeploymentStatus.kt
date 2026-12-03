@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,6 +18,7 @@ import com.wdtt.client.ManagedServer
 import com.wdtt.client.TunnelService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -25,6 +27,8 @@ internal object DeploymentQueue {
     val entries = MutableStateFlow<List<Entry>>(emptyList())
     val activeId = MutableStateFlow<String?>(null)
     val showStatus = MutableStateFlow(false)
+    val stopping = MutableStateFlow(false)
+    private var job: Job? = null
     val running get() = entries.value.any { it.outcome == null || it.outcome == DeployOutcome.InProgress }
 
     fun start(context: Context, servers: List<ManagedServer>): Boolean {
@@ -35,7 +39,7 @@ internal object DeploymentQueue {
         fun update(id: String, outcome: DeployOutcome) {
             entries.value = entries.value.map { if (it.id == id) it.copy(outcome = outcome) else it }
         }
-        DeployManager.scope.launch(Dispatchers.Main.immediate) {
+        job = DeployManager.scope.launch(Dispatchers.Main.immediate) {
             try {
                 DeployManager.init(app)
                 app.startForegroundService(Intent(app, TunnelService::class.java).apply { action = "DEPLOY_START" })
@@ -50,12 +54,21 @@ internal object DeploymentQueue {
             } finally {
                 activeId.value = null
                 entries.value = entries.value.map {
-                    if (it.outcome == null || it.outcome == DeployOutcome.InProgress) it.copy(outcome = DeployOutcome.Failed("Установка не завершена")) else it
+                    if (it.outcome == null || it.outcome == DeployOutcome.InProgress) {
+                        it.copy(outcome = if (stopping.value) DeployOutcome.Cancelled else DeployOutcome.Failed("Установка не завершена"))
+                    } else it
                 }
+                stopping.value = false
                 runCatching { app.startService(Intent(app, TunnelService::class.java).apply { action = "DEPLOY_STOP" }) }
             }
         }
         return true
+    }
+
+    fun stop() {
+        val activeJob = job?.takeIf { it.isActive } ?: return
+        stopping.value = true
+        activeJob.cancel()
     }
 }
 
@@ -64,23 +77,39 @@ internal fun DeploymentStatusButton() {
     val entries by DeploymentQueue.entries.collectAsStateWithLifecycle()
     val active by DeploymentQueue.activeId.collectAsStateWithLifecycle()
     val show by DeploymentQueue.showStatus.collectAsStateWithLifecycle()
+    val stopping by DeploymentQueue.stopping.collectAsStateWithLifecycle()
+    val running = entries.any { it.outcome == null || it.outcome == DeployOutcome.InProgress }
+    val close = { DeploymentQueue.showStatus.value = false }
     if (entries.isNotEmpty()) {
-        val running = entries.any { it.outcome == null || it.outcome == DeployOutcome.InProgress }
-        IconButton(onClick = { DeploymentQueue.showStatus.value = true }, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = { DeploymentQueue.showStatus.value = true }, modifier = Modifier.size(38.dp)) {
             Box(contentAlignment = Alignment.Center) {
                 if (running) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onSurface, strokeWidth = 1.5.dp)
                 Icon(Icons.Filled.CloudUpload, "Состояние установки", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
-    if (show) MrttDialog(onDismissRequest = { DeploymentQueue.showStatus.value = false }, title = { Text("Установка MRTT") }, text = {
+    if (show) MrttDialog(onDismissRequest = close, title = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Установка MRTT", Modifier.weight(1f))
+            IconButton(onClick = {
+                if (running && !stopping) DeploymentQueue.stop()
+                close()
+            }) {
+                Icon(Icons.Filled.Close, if (running && !stopping) "Остановить установку и закрыть" else "Закрыть окно установки")
+            }
+        }
+    }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             entries.forEach { entry ->
                 if (entry.outcome == null) Text("${entry.name} · В очереди")
                 else MultiDeployStatusRow(entry.name, entry.outcome, showLiveProgress = active == entry.id)
             }
         }
-    }, confirmButton = { TextButton(onClick = { DeploymentQueue.showStatus.value = false }) { Text("Закрыть") } })
+    }, confirmButton = {
+        if (running) OutlinedButton(onClick = DeploymentQueue::stop, enabled = !stopping) {
+            Text(if (stopping) "Останавливаем…" else "Остановить")
+        }
+    })
 }
 
 @Composable

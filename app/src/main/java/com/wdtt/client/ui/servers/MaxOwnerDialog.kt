@@ -108,7 +108,8 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                     val device = session.optString("device")
                     val group = maxGroupFromUrl(session.optString("url"))
                     if (token.length in 32..8192 && token.none(Char::isWhitespace)) {
-                        status = "Вход выполнен. Создайте группу в MAX или откройте существующую."
+                         status = if (existingId != null) "Откройте группу в MAX, чтобы обновить привязку."
+                         else "Вход выполнен. Создайте группу в MAX или откройте существующую."
                         if (group != null && device.length in 4..128 && device.none(Char::isWhitespace)) {
                             busy = true
                             status = "Группа найдена — сохраняем привязку…"

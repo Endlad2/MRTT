@@ -99,30 +99,64 @@ func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[strin
 		}
 		result[provider] = base64.RawURLEncoding.EncodeToString(secret[:])
 	}
-	data, err := json.Marshal(registry)
-	if err != nil {
+	if err := writeBindingRegistry(path, registry); err != nil {
 		return nil, err
 	}
+	return result, nil
+}
+
+func (s *maxAccountStore) removeAccount(path, id string) error {
+	accountLock, err := s.lock(id)
+	if err != nil {
+		return err
+	}
+	defer accountLock.Close()
+	registryLock, err := lockServerFile(path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer registryLock.Close()
+	registry, err := readBindingRegistry(path)
+	if err != nil {
+		return err
+	}
+	for key, grant := range registry.Grants {
+		if grant.Account == id && registry.Sockets[grant.Provider] == "" {
+			delete(registry.Grants, key)
+		}
+	}
+	if err := writeBindingRegistry(path, registry); err != nil {
+		return err
+	}
+	err = os.Remove(filepath.Join(s.dir, id+".enc"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func writeBindingRegistry(path string, registry bindingRegistry) error {
+	data, err := json.Marshal(registry)
+	if err != nil {
+		return err
+	}
 	if len(data) > 2<<20 {
-		return nil, errors.New("binding registry is full")
+		return errors.New("binding registry is full")
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".turn-bindings-")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
 	if _, err := file.Write(data); err != nil {
-		return nil, err
+		return err
 	}
 	if err := file.Sync(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return os.Rename(file.Name(), path)
 }

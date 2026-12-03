@@ -222,8 +222,7 @@ private fun MrttProfileRow(profile: ConnectionProfile, active: Boolean, ping: Lo
             color = if (ping < 0) colors.error else colors.onSurfaceVariant)
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Действия с профилем") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = MaterialTheme.shapes.small,
-                containerColor = colors.surfaceContainer) {
+            MrttMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 listOf("Поделиться: ссылка и QR" to onShare, "Изменить данные" to onEdit,
                     "Переименовать" to onRename, "Удалить" to onDelete).forEach { (label, action) ->
                     DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })

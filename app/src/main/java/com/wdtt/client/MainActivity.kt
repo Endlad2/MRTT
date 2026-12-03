@@ -458,6 +458,7 @@ fun MainScreen(
                         Text("MRTT", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                         Text(currentVersion, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    DeploymentStatusButton()
                     IconButton(modifier = Modifier.size(38.dp), enabled = !checkingUpdate, onClick = {
                         checkingUpdate = true
                         scope.launch {
@@ -486,7 +487,6 @@ fun MainScreen(
                     IconButton(modifier = Modifier.size(38.dp), onClick = { showQuickSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки", tint = MaterialTheme.colorScheme.onSurface)
                     }
-                    DeploymentStatusButton()
                 }
             },
         ) { padding ->

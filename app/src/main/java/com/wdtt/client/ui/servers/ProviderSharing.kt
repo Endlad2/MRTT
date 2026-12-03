@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -49,7 +51,7 @@ internal fun VkOwnerDialog(server: ManagedServer, existingId: String? = null, on
             scope.launch {
                 busy = true
                 try {
-                    VkAuthWebViewManager.loginOnly(context).getOrThrow()
+                    if (!VkAuthWebViewManager.hasVkSessionCookie()) VkAuthWebViewManager.loginOnly(context).getOrThrow()
                     val token = VkAuthWebViewManager.obtainAccessToken(context).getOrThrow()
                     val bytes = JSONObject().put("transport", "vk").put("token", token)
                         .put("device_id", UUID.randomUUID().toString()).toString().toByteArray()
@@ -80,12 +82,15 @@ internal fun ProviderAccountFields(
     manage: Boolean = false,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var accounts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var refreshAccount by remember { mutableStateOf<Pair<String, String>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf("vk") }
+    var pendingRemove by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf(false) }
 
     LaunchedEffect(server.id, revision) {
         busy = true
@@ -119,7 +124,10 @@ internal fun ProviderAccountFields(
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Icon(painterResource(if (provider == "vk") R.drawable.ic_mobile_vk else R.drawable.ic_mobile_max), null)
                     Text(id, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(enabled = enabled && !busy, onClick = { refreshAccount = provider to id }, shape = CircleShape) { Text("Обновить") }
+                    OutlinedButton(enabled = enabled && !busy && !removing, onClick = { refreshAccount = provider to id }, shape = CircleShape) { Text("Обновить") }
+                    IconButton(enabled = enabled && !busy && !removing, onClick = { pendingRemove = id }) {
+                        Icon(Icons.Filled.Delete, "Удалить аккаунт", tint = MaterialTheme.colorScheme.error)
+                    }
                 }
             } else
             Row {
@@ -147,6 +155,28 @@ internal fun ProviderAccountFields(
         val close: () -> Unit = { refreshAccount = null; revision++ }
         if (provider == "max") MaxOwnerDialog(server, id.takeIf(String::isNotBlank), onClose = close)
         else VkOwnerDialog(server, id.takeIf(String::isNotBlank), onClose = close)
+    }
+    pendingRemove?.let { id ->
+        MrttDialog(onDismissRequest = { if (!removing) pendingRemove = null }, title = { Text("Удалить аккаунт?") }, text = {
+            Text("$id будет удалён с сервера. Выданные для него привязки перестанут работать.")
+        }, confirmButton = {
+            TextButton(enabled = !removing, onClick = {
+                removing = true
+                scope.launch {
+                    try {
+                        require(id.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+                        withContext(Dispatchers.IO) {
+                            ManagedServerSSH.connect(context, server).use {
+                                it.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --provider-remove '$id'")
+                            }
+                        }
+                        revision++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { message = "Аккаунт не удалён. Проверьте SSH и обновите MRTT на VPS." }
+                    finally { removing = false; pendingRemove = null }
+                }
+            }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+        }, dismissButton = { TextButton(enabled = !removing, onClick = { pendingRemove = null }) { Text("Отмена") } })
     }
 }
 

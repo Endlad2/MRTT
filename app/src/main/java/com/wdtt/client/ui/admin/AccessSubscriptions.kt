@@ -88,7 +88,8 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(subscription.name, style = MaterialTheme.typography.titleMedium)
-                        Text("Профилей: ${members.size}", style = MaterialTheme.typography.bodySmall)
+                        Text("Подписка · Конфигов: ${members.size}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = { editing = subscription }) { Icon(Icons.Filled.Edit, "Редактировать подписку") }
                     IconButton(enabled = members.isNotEmpty(), onClick = {

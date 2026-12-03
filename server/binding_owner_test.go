@@ -74,4 +74,19 @@ func TestIssueProfileWithBothProviders(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("rejected batch changed the registry")
 	}
+	if err := store.removeAccount(path, "max1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "max1.enc")); !os.IsNotExist(err) {
+		t.Fatal("MAX account file was not removed")
+	}
+	registry, err = readBindingRegistry(path)
+	if err != nil || len(registry.Grants) != 1 {
+		t.Fatalf("expected the unrelated grant to survive: %v", err)
+	}
+	for _, grant := range registry.Grants {
+		if grant.Account != "vk1" {
+			t.Fatal("removed MAX account still has a grant")
+		}
+	}
 }

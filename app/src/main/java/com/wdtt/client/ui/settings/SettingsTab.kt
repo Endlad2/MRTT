@@ -274,10 +274,7 @@ private fun MrttChoice(
                 }
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-                shape = MaterialTheme.shapes.small,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 0.dp) {
+            MrttMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, label) ->
                     DropdownMenuItem(text = { Text(label, fontWeight = if (value == selected) FontWeight.Bold else FontWeight.Normal) },
                         onClick = { expanded = false; if (value != selected) onSelect(value) })

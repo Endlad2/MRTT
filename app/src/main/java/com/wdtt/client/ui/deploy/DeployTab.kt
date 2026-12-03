@@ -46,6 +46,7 @@ import com.wdtt.client.SettingsStore
 import com.wdtt.client.TunnelManager
 import com.wdtt.client.WDTTColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +71,7 @@ private fun generateAdminApiToken(): String {
 }
 
 internal sealed class DeployOutcome {
+    object Cancelled : DeployOutcome()
     object InProgress : DeployOutcome()
     object Success : DeployOutcome()
     data class Failed(val message: String) : DeployOutcome()
@@ -94,6 +96,7 @@ internal fun MultiDeployStatusRow(name: String, outcome: DeployOutcome, showLive
             when (outcome) {
                 is DeployOutcome.InProgress -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                 is DeployOutcome.Success -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = WDTTColors.connected, modifier = Modifier.size(16.dp))
+                is DeployOutcome.Cancelled -> Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 is DeployOutcome.Failed -> Icon(Icons.Default.Error, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
             }
             Text(
@@ -115,6 +118,9 @@ internal fun MultiDeployStatusRow(name: String, outcome: DeployOutcome, showLive
         }
         if (outcome is DeployOutcome.Failed) {
             Text(outcome.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        if (outcome == DeployOutcome.Cancelled) {
+            Text("Остановлено", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (outcome is DeployOutcome.InProgress && showLiveProgress) {
             val progress by DeployManager.deployProgress.collectAsStateWithLifecycle()
@@ -225,13 +231,14 @@ private fun buildSshAuth(
 
 private class SSHClient(private val session: Session, private val pass: String) {
 
-    fun exec(command: String, timeout: Long = CMD_TIMEOUT): String {
+    fun exec(command: String, timeout: Long = CMD_TIMEOUT, stoppable: Boolean = false): String {
         if (!session.isConnected) {
             DeployManager.writeError("SSH exec: сессия разорвана перед командой: ${command.take(80)}")
             return "error: session is down"
         }
 
         var channel: ChannelExec? = null
+        var remoteInput: java.io.OutputStream? = null
         val result = StringBuilder()
 
         return try {
@@ -241,7 +248,7 @@ private class SSHClient(private val session: Session, private val pass: String) 
             } else command
 
             channel.setCommand(cmd)
-            val outStream = channel.outputStream
+            val outStream = channel.outputStream.also { remoteInput = it }
             val input = channel.inputStream
             val err = channel.errStream
             channel.connect(15000)
@@ -259,6 +266,7 @@ private class SSHClient(private val session: Session, private val pass: String) 
             while (!channel.isClosed || reader.ready() || errReader.ready()) {
                 if (System.currentTimeMillis() - startTime > timeout) {
                     DeployManager.writeError("SSH timeout (${timeout/1000}s): ${command.take(80)}")
+                    if (stoppable) runCatching { outStream.close() }
                     try { channel.disconnect() } catch (_: Exception) {}
                     return "error: timeout"
                 }
@@ -296,11 +304,16 @@ private class SSHClient(private val session: Session, private val pass: String) 
             }
 
             result.toString()
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: java.io.InterruptedIOException) {
+            throw e
         } catch (e: Exception) {
             DeployManager.writeError("SSH exec error: ${e.message} | cmd: ${command.take(80)}")
             TunnelManager.addDeployErrorLog("SSH exec error: ${e.message}")
             "error: ${e.message}"
         } finally {
+            if (stoppable) runCatching { remoteInput?.close() }
             try { channel?.disconnect() } catch (_: Exception) {}
         }
     }
@@ -474,12 +487,14 @@ private suspend fun performDeploy(
     var status = ""
     try {
         onProgress(0.02f, "Подключение...")
-        session = createSSHSession(context, host, user, port, sshAuth)
-        DeployManager.activeSession = session
-        val ssh = SSHClient(session, sshAuth.sudoPassword)
+        val connected = runInterruptible {
+            createSSHSession(context, host, user, port, sshAuth).also { session = it }
+        }
+        DeployManager.activeSession = connected
+        val ssh = SSHClient(connected, sshAuth.sudoPassword)
 
         onProgress(0.05f, "Подготовка файлов...")
-        val serverArch = when (val machine = ssh.exec("uname -m", timeout = 15_000).trim()) {
+        val serverArch = when (val machine = runInterruptible { ssh.exec("uname -m", timeout = 15_000).trim() }) {
             "x86_64", "amd64" -> "amd64"
             "aarch64", "arm64" -> "arm64"
             "armv7l", "armv7" -> "armv7"
@@ -512,22 +527,36 @@ private suspend fun performDeploy(
         }
 
         onProgress(0.06f, "Загрузка на сервер...")
-        val remoteDir = ssh.exec("mktemp -d /tmp/mrtt-deploy.XXXXXXXX", timeout = 15_000).trim()
-        check(remoteDir.matches(Regex("/tmp/mrtt-deploy\\.[a-zA-Z0-9]{8}"))) {
-            "Не удалось создать защищённый каталог на сервере"
+        val remoteDir = runInterruptible {
+            ssh.exec("mktemp -d /tmp/mrtt-deploy.XXXXXXXX", timeout = 15_000).trim().also {
+                check(it.matches(Regex("/tmp/mrtt-deploy\\.[a-zA-Z0-9]{8}"))) { "Не удалось создать защищённый каталог на сервере" }
+                remoteStaging = it
+            }
         }
-        remoteStaging = remoteDir
         for (file in listOf(scriptFile, serverFile, adminTokenFile, mainPasswordFile, botTokenFile)) {
-            ssh.upload(file, "$remoteDir/${file.name}")
+            runInterruptible { ssh.upload(file, "$remoteDir/${file.name}") }
         }
 
         onProgress(0.08f, "Установка...")
         val directPortEnv = if (directPort != null) "WDTT_DIRECT_PORT=$directPort " else ""
         val rawPortEnv = if (rawPort != null) "WDTT_RAW_PORT=$rawPort " else ""
-        val output = ssh.exec(
-            rootCommand("env WDTT_UPLOAD_DIR=$remoteDir WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port ${directPortEnv}${rawPortEnv}bash $remoteDir/deploy.sh"),
-            timeout = CMD_TIMEOUT
-        )
+        val install = "env WDTT_UPLOAD_DIR=$remoteDir WDTT_ADMIN_ID=${shellQuote(adminId)} WDTT_DNS_SERVERS=${shellQuote(dnsServers)} WDTT_DTLS_PORT=$dtlsPort WDTT_WG_PORT=$wgPort WDTT_SSH_PORT=$port ${directPortEnv}${rawPortEnv}bash $remoteDir/deploy.sh"
+        // Closing the SSH input stops the installer and its subprocesses, not just the local progress reader.
+        val watchedInstall = """
+            exec 3<&0
+            setsid $install </dev/null &
+            installer=${'$'}!
+            (
+                while IFS= read -r -u 3 _; do :; done
+                kill -TERM -- "-${'$'}installer" 2>/dev/null || kill -TERM "${'$'}installer" 2>/dev/null || :
+            ) &
+            monitor=${'$'}!
+            wait "${'$'}installer"
+            result=${'$'}?
+            kill "${'$'}monitor" 2>/dev/null || :
+            exit "${'$'}result"
+        """.trimIndent()
+        val output = runInterruptible { ssh.exec(rootCommand(watchedInstall), timeout = CMD_TIMEOUT, stoppable = true) }
         val certPin = Regex("WDTT_ADMIN_PIN\\|(sha256/[A-Za-z0-9+/=]+)")
             .find(output)
             ?.groupValues
