@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.*
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -82,12 +84,17 @@ internal class PersonalMax(context: Context) {
         }
     }
 
+    /**
+     * Вход в MAX, как у web.max.ru: двоичные кадры с msgpack (см. [MaxFrames]),
+     * INIT (6) с профилем веб-клиента, LOGIN (19) сохранённым токеном, затем
+     * токен звонков (158). Сессия привязана к deviceId из окна входа.
+     */
     private suspend fun authorize(account: JSONObject): String = withTimeoutOrNull(15_000) {
-        val messages = Channel<String>(32)
+        val messages = Channel<ByteArray>(32)
         val socket = http.newWebSocket(Request.Builder().url("wss://api.oneme.ru/websocket")
-            .header("Origin", "https://web.max.ru").build(), object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (text.length > 1_048_576 || messages.trySend(text).isFailure) {
+            .header("Origin", "https://web.max.ru").header("User-Agent", DESKTOP_AGENT).build(), object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (bytes.size > 4 shl 20 || messages.trySend(bytes.toByteArray()).isFailure) {
                         messages.close(IllegalStateException("Некорректный ответ MAX"))
                         webSocket.cancel()
                     }
@@ -99,28 +106,32 @@ internal class PersonalMax(context: Context) {
             })
         try {
             var seq = 0
-            suspend fun exchange(op: Int, payload: JSONObject): JSONObject {
+            suspend fun exchange(op: Int, payload: Map<String, Any?>): Map<String, Any?> {
                 val id = ++seq
-                check(socket.send(JSONObject().put("ver", 11).put("cmd", 0).put("seq", id).put("opcode", op)
-                    .put("payload", payload).toString())) { "MAX разорвал соединение" }
-                repeat(32) {
-                    val answer = JSONObject(messages.receive())
-                    if (answer.optInt("seq") == id && answer.optInt("opcode") == op) {
-                        check(answer.optInt("cmd") != 3) { "MAX отклонил сессию. Привяжите аккаунт повторно." }
-                        if (answer.optInt("cmd") == 1) return answer.optJSONObject("payload") ?: JSONObject()
+                check(socket.send(MaxFrames.encode(id, op, payload).toByteString())) { "MAX разорвал соединение" }
+                repeat(64) {
+                    val answer = MaxFrames.decode(messages.receive())
+                    if (answer.seq == id && answer.opcode == op) {
+                        if (answer.cmd == 3) {
+                            val name = answer.payload["error"]?.toString().orEmpty()
+                            check(name.isNotBlank() && !name.startsWith("login.")) { "MAX отклонил сессию. Привяжите аккаунт повторно." }
+                            error("MAX отказал: $name")
+                        }
+                        if (answer.cmd == 1) return answer.payload
                     }
                 }
                 error("MAX не ответил на запрос")
             }
-            exchange(6, JSONObject().put("deviceId", account.getString("device_id")).put("userAgent", account.getJSONObject("user_agent")))
-            val login = JSONObject().put("token", account.getString("token")).put("interactive", true)
-            listOf("chatsCount", "chatsSync", "contactsSync", "presenceSync", "draftsSync").forEach { login.put(it, 0) }
-            val reply = exchange(19, login)
-            val updated = reply.optJSONObject("tokenAttrs")?.optJSONObject("LOGIN")?.optString("token").orEmpty()
-                .ifBlank { reply.optString("token") }
-            if (updated.isNotBlank() && updated != account.getString("token")) save(account.put("token", updated))
-            val token = exchange(158, JSONObject()).optString("token")
-            check(token.isNotBlank() && token != account.getString("token")) { "MAX не выдал токен звонка" }
+            exchange(6, mapOf("userAgent" to WEB_AGENT, "deviceId" to account.getString("device_id"),
+                "clientSessionId" to System.currentTimeMillis()))
+            val reply = exchange(19, mapOf("token" to account.getString("token"), "interactive" to true, "chatsCount" to 0,
+                "chatsSync" to 0, "contactsSync" to 0, "presenceSync" to 0, "draftsSync" to 0))
+            @Suppress("UNCHECKED_CAST")
+            val updated = ((reply["tokenAttrs"] as? Map<String, Any?>)?.get("LOGIN") as? Map<String, Any?>)?.get("token") as? String
+                ?: reply["token"] as? String
+            if (!updated.isNullOrBlank() && updated != account.getString("token")) save(account.put("token", updated))
+            val token = exchange(158, emptyMap())["token"] as? String
+            check(!token.isNullOrBlank() && token != account.getString("token")) { "MAX не выдал токен звонка" }
             token
         } finally { socket.cancel(); messages.cancel() }
     } ?: error("MAX не ответил вовремя")
@@ -135,8 +146,12 @@ internal class PersonalMax(context: Context) {
             val source = checkNotNull(response.body).source()
             check(!source.request(1_048_577)) { "Слишком большой ответ MAX" }
             val json = JSONObject(source.readUtf8())
-            if (method == "vchat.getConversationParams" && json.optInt("error_code") == 951) throw CallGone()
-            check(listOf("error", "error_code", "error_msg").all { json.optString(it) in listOf("", "null", "false", "0") }) {
+            // Ошибка Calls приходит плоской или вложенной: {"error":{"error_code":300,"error_msg":"...not.found..."}}.
+            val nested = json.optJSONObject("error")
+            val code = nested?.optString("error_code") ?: json.optString("error_code")
+            val message = nested?.optString("error_msg") ?: json.optString("error_msg")
+            if (method == "vchat.getConversationParams" && (code == "951" || code == "300" && "not.found" in message)) throw CallGone()
+            check(nested == null && listOf("error", "error_code", "error_msg").all { json.optString(it) in listOf("", "null", "false", "0") }) {
                 "MAX отклонил операцию звонка. Проверьте группу и сессию."
             }
             json
@@ -151,6 +166,12 @@ internal class PersonalMax(context: Context) {
     private class CallGone : Exception()
     companion object {
         const val TURN_KEY = "personal-max"
+        private const val DESKTOP_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
+        /** Профиль веб-клиента в INIT, как его шлёт web.max.ru; сессия привязана только к deviceId. */
+        private val WEB_AGENT = mapOf("deviceType" to "WEB", "pushDeviceType" to "WEBPUSH", "locale" to "ru",
+            "deviceLocale" to "ru", "osVersion" to "Windows", "deviceName" to "Chrome", "headerUserAgent" to DESKTOP_AGENT,
+            "isPwa" to false, "appVersion" to "26.12.1", "screen" to "1080x1920 1.0x", "timezone" to "Europe/Moscow")
         const val MAX_WORKERS = 100
         private val mutex = Mutex()
         private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
