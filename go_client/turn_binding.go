@@ -98,6 +98,20 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 			return "", "", nil, errors.New("MAX отклонил сессию привязки: владелец сервера должен заново привязать аккаунт")
 		}
 		return "", "", nil, errors.New("сессия серверной привязки недоступна")
+	case http.StatusBadGateway:
+		if b.provider == "max" {
+			switch resp.Header.Get("MRTT-MAX-Stage") {
+			case "authorization":
+				return "", "", nil, errors.New("MAX: сервер не смог авторизовать сессию звонков")
+			case "call":
+				return "", "", nil, errors.New("MAX: сервер не смог создать звонок в привязанной группе")
+			case "call-missing":
+				return "", "", nil, errors.New("MAX: звонок недоступен, сервер не смог восстановить его")
+			case "turn":
+				return "", "", nil, errors.New("MAX: сервер не получил пригодные параметры TURN")
+			}
+		}
+		return "", "", nil, errors.New("сервер привязки сейчас не выдаёт TURN-доступ")
 	default:
 		return "", "", nil, errors.New("сервер привязки сейчас не выдаёт TURN-доступ")
 	}

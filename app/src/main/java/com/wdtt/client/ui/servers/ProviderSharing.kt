@@ -5,12 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.wdtt.client.*
+import com.wdtt.client.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -82,6 +85,7 @@ internal fun ProviderAccountFields(
     var message by remember { mutableStateOf("") }
     var refreshAccount by remember { mutableStateOf<Pair<String, String>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableStateOf("vk") }
 
     LaunchedEffect(server.id, revision) {
         busy = true
@@ -102,21 +106,34 @@ internal fun ProviderAccountFields(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Аккаунты транспорта", style = MaterialTheme.typography.titleSmall)
-        accounts.forEach { (id, provider) ->
+        if (manage) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (provider in listOf("vk", "max")) {
+                FilterChip(selected = tab == provider, onClick = { tab = provider }, modifier = Modifier.weight(1f),
+                    shape = CircleShape, leadingIcon = {
+                        Icon(painterResource(if (provider == "vk") R.drawable.ic_mobile_vk else R.drawable.ic_mobile_max), null)
+                    }, label = { Text(provider.uppercase()) })
+            }
+        } else Text("Аккаунты транспорта", style = MaterialTheme.typography.titleSmall)
+        accounts.filterValues { !manage || it == tab }.forEach { (id, provider) ->
+            if (manage) AppSectionCard {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Icon(painterResource(if (provider == "vk") R.drawable.ic_mobile_vk else R.drawable.ic_mobile_max), null)
+                    Text(id, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(enabled = enabled && !busy, onClick = { refreshAccount = provider to id }, shape = CircleShape) { Text("Обновить") }
+                }
+            } else
             Row {
                 val label = "${provider.uppercase()} · $id"
-                if (manage) {
-                    Text(label, Modifier.weight(1f).align(androidx.compose.ui.Alignment.CenterVertically))
-                    TextButton(enabled = enabled && !busy, onClick = { refreshAccount = provider to id }) { Text("Обновить") }
-                } else FilterChip(selected = selected[provider] == id, enabled = enabled && !busy, onClick = {
+                FilterChip(selected = selected[provider] == id, enabled = enabled && !busy, onClick = {
                     onSelected(if (selected[provider] == id) selected - provider else selected + (provider to id))
                 }, label = { Text(label, maxLines = 1) }, modifier = Modifier.weight(1f))
             }
         }
-        if (manage) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(enabled = enabled && !busy, onClick = { refreshAccount = "vk" to "" }) { Text("Привязать VK") }
-            TextButton(enabled = enabled && !busy, onClick = { refreshAccount = "max" to "" }) { Text("Привязать MAX") }
+        if (manage) {
+            if (!busy && tab !in accounts.values && message.isBlank()) Text("Аккаунтов пока нет", style = MaterialTheme.typography.bodySmall)
+            Button(enabled = enabled && !busy, onClick = { refreshAccount = tab to "" }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
+                Text("Привязать ${tab.uppercase()}")
+            }
         }
         if (selected.size > 1) {
             Text("Транспорт при импорте")

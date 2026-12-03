@@ -6,6 +6,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,7 +41,8 @@ private fun JSONObject.strings(name: String): Map<String, String> = optJSONObjec
 }.orEmpty()
 
 @Composable
-internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiClient.AdminPassword>, createOnEntry: Boolean, modifier: Modifier) {
+internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiClient.AdminPassword>, createOnEntry: Boolean,
+    onCreateOpened: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var subscriptions by remember(server.id) { mutableStateOf<List<AccessSubscription>?>(null) }
@@ -63,28 +67,31 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
             }
         }.onSuccess {
             subscriptions = it
-            if (createOnEntry) editing = AccessSubscription(UUID.randomUUID().toString(), "", emptySet())
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             message = "Не удалось прочитать подписки."
         }
     }
+    LaunchedEffect(createOnEntry, subscriptions != null) {
+        if (createOnEntry && subscriptions != null) {
+            editing = AccessSubscription(UUID.randomUUID().toString(), "", emptySet())
+            onCreateOpened()
+        }
+    }
 
     LazyColumn(modifier, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Button(enabled = subscriptions != null, onClick = { editing = AccessSubscription(UUID.randomUUID().toString(), "", emptySet()) },
-                modifier = Modifier.fillMaxWidth(), shape = CircleShape) { Text("Создать подписку") }
-        }
         if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.error) }
         if (subscriptions?.isEmpty() == true) item { Text("Подписок пока нет") }
         items(subscriptions.orEmpty(), key = { it.id }) { subscription ->
             val members = profiles.filter { it.password in subscription.passwords }
             AppSectionCard(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(subscription.name, style = MaterialTheme.typography.titleMedium)
-                Text("Профилей: ${members.size}", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { editing = subscription }) { Text("Изменить") }
-                    TextButton(enabled = members.isNotEmpty(), onClick = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(subscription.name, style = MaterialTheme.typography.titleMedium)
+                        Text("Профилей: ${members.size}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { editing = subscription }) { Icon(Icons.Filled.Edit, "Редактировать подписку") }
+                    IconButton(enabled = members.isNotEmpty(), onClick = {
                         val port = if (server.manualPortsEnabled) server.dtlsPort else 56000
                         scope.launch {
                             try {
@@ -101,7 +108,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch (_: Exception) { message = "Не удалось собрать ссылку подписки." }
                         }
-                    }) { Text("Копировать ссылку") }
+                    }) { Icon(Icons.Filled.ContentCopy, "Копировать ссылку") }
                 }
             }
         }

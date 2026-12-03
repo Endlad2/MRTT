@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -228,7 +229,7 @@ func (p *accountBindingProvider) lease(ctx context.Context, grant bindingGrant) 
 				return p.store.save(grant.Account, account)
 			})
 			if err != nil {
-				return lease, err
+				return lease, fmt.Errorf("%w: %w", errMAXAuthorize, err)
 			}
 			a.Token = account.Token
 			return p.callLease(ctx, grant, a, token)

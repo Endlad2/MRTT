@@ -83,6 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import java.text.SimpleDateFormat
@@ -116,6 +120,15 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     var providerAction by remember { mutableStateOf("") }
     var subscriptionsSelected by rememberSaveable { mutableStateOf(false) }
     var createSubscriptionOnEntry by remember { mutableStateOf(false) }
+    var showCreateMenu by remember { mutableStateOf(false) }
+    val back = {
+        when {
+            providerAction == "accounts" -> providerAction = ""
+            subscriptionsSelected -> subscriptionsSelected = false
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = subscriptionsSelected || providerAction == "accounts", onBack = back)
 
     val filteredPasswords = remember(passwords, searchQuery) {
         val q = searchQuery.trim()
@@ -189,7 +202,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = back) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Назад",
@@ -197,7 +210,11 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         )
                     }
                     Text(
-                        server.name.ifBlank { server.ip },
+                         when {
+                             providerAction == "accounts" -> "Аккаунты"
+                             subscriptionsSelected -> "Подписки"
+                             else -> "Пользователи"
+                         },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -212,15 +229,36 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Box {
-                        TextButton(onClick = { showActions = true }) { Text("Ещё") }
+                    if (providerAction != "accounts") Box {
+                        IconButton(onClick = { showCreateMenu = true }) { Icon(Icons.Filled.Add, "Создать") }
+                        DropdownMenu(expanded = showCreateMenu, onDismissRequest = { showCreateMenu = false }) {
+                            DropdownMenuItem(text = { Text("Создать конфиг") }, onClick = {
+                                showCreateMenu = false
+                                showCreateSheet = true
+                            })
+                            DropdownMenuItem(text = { Text("Создать подписку") }, onClick = {
+                                showCreateMenu = false
+                                createSubscriptionOnEntry = true
+                                subscriptionsSelected = true
+                            })
+                        }
+                    }
+                    if (providerAction != "accounts" && !subscriptionsSelected) Box {
+                        IconButton(onClick = { showActions = true }) { Icon(Icons.Filled.MoreVert, "Действия") }
                         DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
-                            for (action in listOf("Каскад")) {
-                                DropdownMenuItem(text = { Text(action) }, onClick = {
-                                    showActions = false
-                                    providerAction = action
-                                })
-                            }
+                            DropdownMenuItem(text = { Text("Подписки") }, onClick = {
+                                showActions = false
+                                createSubscriptionOnEntry = false
+                                subscriptionsSelected = true
+                            })
+                            DropdownMenuItem(text = { Text("Управление аккаунтами") }, onClick = {
+                                showActions = false
+                                providerAction = "accounts"
+                            })
+                            DropdownMenuItem(text = { Text("Каскад") }, onClick = {
+                                showActions = false
+                                providerAction = "Каскад"
+                            })
                         }
                     }
                 }
@@ -228,25 +266,9 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                 if (providerAction == "accounts") {
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { providerAction = "" }) { Text("Назад к профилям") }
-                        Text("Управление аккаунтами", style = MaterialTheme.typography.titleLarge)
                         ProviderAccountFields(server, emptyMap(), "vk", true, {}, {}, manage = true)
                     }
                 } else {
-                if (!subscriptionsSelected) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showCreateSheet = true }, modifier = Modifier.fillMaxWidth(),
-                        shape = androidx.compose.foundation.shape.CircleShape) { Text("Создать конфиг") }
-                    OutlinedButton(onClick = { createSubscriptionOnEntry = true; subscriptionsSelected = true },
-                        modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.CircleShape) { Text("Создать подписку") }
-                    TextButton(onClick = { createSubscriptionOnEntry = false; subscriptionsSelected = true }) { Text("Подписки") }
-                    TextButton(onClick = { providerAction = "accounts" }) { Text("Управление аккаунтами") }
-                } else {
-                    TextButton(onClick = { subscriptionsSelected = false }, modifier = Modifier.padding(horizontal = 20.dp)) {
-                        Text("Назад к профилям")
-                    }
-                }
-
                 if (!subscriptionsSelected) OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -280,7 +302,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                 }
 
                 if (subscriptionsSelected) {
-                    AccessSubscriptions(server, passwords, createSubscriptionOnEntry, Modifier.weight(1f))
+                    AccessSubscriptions(server, passwords, createSubscriptionOnEntry, { createSubscriptionOnEntry = false }, Modifier.weight(1f))
                 } else if (isLoading && passwords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -324,7 +346,6 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                 entry = entry,
                                 isBusy = busyPassword == entry.password,
                                 onOpenDetails = { detailsEntry = entry },
-                                onCopy = { clipboard.setText(AnnotatedString(entry.password)) },
                                 onToggleActive = {
                                     busyPassword = entry.password
                                     scope.launch {
@@ -480,7 +501,6 @@ private fun AdminPasswordCard(
     entry: AdminApiClient.AdminPassword,
     isBusy: Boolean,
     onOpenDetails: () -> Unit,
-    onCopy: () -> Unit,
     onToggleActive: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -491,11 +511,7 @@ private fun AdminPasswordCard(
         "бессрочно"
     }
 
-    // Заголовок — label, если он есть, иначе сам пароль. Строку с паролем
-    // ниже показываем только когда заголовок — это НЕ пароль (иначе одна и
-    // та же строка дублировалась бы дважды подряд).
-    val hasDistinctLabel = entry.label.isNotBlank()
-    val titleText = if (hasDistinctLabel) entry.label else entry.password
+    val titleText = entry.label.ifBlank { "Конфиг MRTT" }
 
     AppSectionCard(
         modifier = Modifier
@@ -527,28 +543,13 @@ private fun AdminPasswordCard(
                         StatusChip("активен", WDTTColors.connected)
                     }
                 }
-                if (hasDistinctLabel) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        entry.password,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
             }
-            IconButton(
-                onClick = onCopy,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    Icons.Filled.ContentCopy,
-                    contentDescription = "Скопировать пароль",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            IconButton(onClick = onToggleActive, enabled = !isBusy) {
+                Icon(if (entry.isDeactivated) Icons.Filled.RadioButtonUnchecked else Icons.Filled.CheckCircle,
+                    if (entry.isDeactivated) "Включить" else "Выключить", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onDelete, enabled = !isBusy) {
+                Icon(Icons.Filled.Delete, "Удалить", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
             }
         }
 
@@ -561,66 +562,6 @@ private fun AdminPasswordCard(
             InfoStat(label = "Трафик", value = formatBytes(entry.upBytes + entry.downBytes), modifier = Modifier.weight(1f))
         }
 
-        if (isBusy) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp))
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onToggleActive,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            if (entry.isDeactivated) Icons.Filled.PlayCircle else Icons.Filled.PauseCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            if (entry.isDeactivated) "Включить" else "Выключить",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = onDelete,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                    ),
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text(
-                            "Удалить",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

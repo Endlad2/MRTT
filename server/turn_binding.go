@@ -121,6 +121,18 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 			return
 		}
 		if err != nil || !validBindingLease(lease, grant) {
+			if grant.Provider == "max" {
+				stage := "turn"
+				switch {
+				case errors.Is(err, errMAXAuthorize):
+					stage = "authorization"
+				case errors.Is(err, errMAXStartCall):
+					stage = "call"
+				case errors.Is(err, errCallsGone):
+					stage = "call-missing"
+				}
+				w.Header().Set("MRTT-MAX-Stage", stage)
+			}
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}

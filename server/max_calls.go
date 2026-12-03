@@ -14,6 +14,9 @@ import (
 )
 
 var errCallsGone = errors.New("provider call no longer exists")
+var errMAXAuthorize = errors.New("MAX authorization failed")
+var errMAXStartCall = errors.New("MAX call creation failed")
+var errMAXReadTURN = errors.New("MAX TURN parameters unavailable")
 
 func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGrant, account maxAccount, token string) (bindingLease, error) {
 	var lease bindingLease
@@ -25,11 +28,11 @@ func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGra
 	// separate authorization above from an authenticated account session.
 	login, err := p.postCalls(ctx, "auth.anonymLogin", url.Values{"session_data": {string(sessionData)}})
 	if err != nil {
-		return lease, err
+		return lease, fmt.Errorf("%w: %w", errMAXAuthorize, err)
 	}
 	var sessionKey string
 	if json.Unmarshal(login["session_key"], &sessionKey) != nil || sessionKey == "" {
-		return lease, errors.New("MAX: no authenticated Calls session")
+		return lease, errMAXAuthorize
 	}
 	if account.ConversationID == "" {
 		id := newCallID()
@@ -39,7 +42,7 @@ func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGra
 			"isVideo": {"false"}, "protocolVersion": {"5"}, "payload": {string(payload)},
 		})
 		if err != nil {
-			return lease, err
+			return lease, fmt.Errorf("%w: %w", errMAXStartCall, err)
 		}
 		for _, field := range []string{"id", "conversationId"} {
 			var returned string
@@ -57,9 +60,12 @@ func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGra
 		"session_key": {sessionKey}, "conversationId": {account.ConversationID},
 	})
 	if err != nil {
-		return lease, err
+		return lease, fmt.Errorf("%w: %w", errMAXReadTURN, err)
 	}
 	lease = parseCallsTURNParameters(response)
+	if lease.Username == "" || lease.Password == "" || len(lease.URLs) == 0 {
+		return bindingLease{}, errMAXReadTURN
+	}
 	lease.ExpiresAt = min(time.Now().Add(2*time.Minute).Unix(), grant.ExpiresAt)
 	return lease, nil
 }
@@ -117,7 +123,10 @@ func parseCallsTURNParameters(response map[string]json.RawMessage) bindingLease 
 	}
 	var turn server
 	if json.Unmarshal(response["turn_server"], &turn) == nil && turn.User != "" {
-		return maxTURNLease(turn.User, turn.Password, turn.Credential, turn.URL, turn.URLs)
+		lease := maxTURNLease(turn.User, turn.Password, turn.Credential, turn.URL, turn.URLs)
+		if len(lease.URLs) > 0 && lease.Password != "" {
+			return lease
+		}
 	}
 	for _, field := range []string{"turn_servers", "iceServers"} {
 		var servers []server

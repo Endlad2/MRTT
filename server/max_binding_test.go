@@ -25,6 +25,17 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
+func TestMAXIgnoresIncompletePreferredTURN(t *testing.T) {
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"turn_server":{"username":"incomplete"},"iceServers":[{"urls":["turn:relay.example.test:3478"],"username":"user","credential":"password"}]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	lease := parseCallsTURNParameters(response)
+	if lease.Username != "user" || lease.Password != "password" || len(lease.URLs) != 1 {
+		t.Fatal("expected usable TURN fallback")
+	}
+}
+
 func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
