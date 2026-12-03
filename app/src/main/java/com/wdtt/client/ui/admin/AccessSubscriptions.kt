@@ -24,7 +24,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-private data class AccessSubscription(val id: String, val name: String, val passwords: Set<String>)
+private data class AccessSubscription(
+    val id: String,
+    val name: String,
+    val passwords: Set<String>,
+    val accounts: Map<String, String> = emptyMap(),
+    val provider: String = "vk",
+    val links: Map<String, String> = emptyMap(),
+)
+
+private fun JSONObject.strings(name: String): Map<String, String> = optJSONObject(name)?.let { obj ->
+    obj.keys().asSequence().associateWith(obj::getString)
+}.orEmpty()
 
 @Composable
 internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiClient.AdminPassword>, createOnEntry: Boolean, modifier: Modifier) {
@@ -46,7 +57,8 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                     val item = data.getJSONObject(index)
                     val members = item.getJSONArray("members")
                     AccessSubscription(item.getString("id"), item.getString("name"),
-                        List(members.length(), members::getString).toSet())
+                        List(members.length(), members::getString).toSet(), item.strings("accounts"),
+                        item.optString("provider", "vk"), item.strings("links"))
                 }
             }
         }.onSuccess {
@@ -78,7 +90,9 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             try {
                                 val link = withContext(Dispatchers.IO) {
                                     val links = members.map { entry ->
-                                        entry.label to (managedAccessLink(context, server.id, entry.password) ?: accessProfileLink(entry, server.ip, port))
+                                        entry.label to (subscription.links[entry.password]
+                                            ?: managedAccessLink(context, server.id, entry.password)
+                                            ?: accessProfileLink(entry, server.ip, port))
                                     }
                                     LegacyMrttLink.shareSubscription(subscription.name, links)
                                 }
@@ -97,9 +111,12 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
         key(initial.id) {
             var name by remember { mutableStateOf(initial.name) }
             var members by remember { mutableStateOf(initial.passwords) }
+            var accounts by remember { mutableStateOf(initial.accounts) }
+            var provider by remember { mutableStateOf(initial.provider) }
             MrttDialog(onDismissRequest = { if (!saving) editing = null }, title = { Text("Подписка MRTT") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it.take(100) }, label = { Text("Название") }, singleLine = true)
+                    ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
                     for (profile in profiles) {
                         val selected = profile.password in members
                         Row(Modifier.fillMaxWidth().toggleable(selected, enabled = !saving, role = Role.Checkbox, onValueChange = { checked ->
@@ -112,17 +129,32 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
                 }
             }, confirmButton = {
-                Button(enabled = !saving && name.isNotBlank(), onClick = {
-                    val updated = subscriptions.orEmpty().filterNot { it.id == initial.id } + initial.copy(name = name.trim(), passwords = members)
+                Button(enabled = !saving && name.isNotBlank() && accounts.isNotEmpty() && profiles.any { it.password in members }, onClick = {
+                    val chosen = profiles.filter { it.password in members }
+                    val selection = accounts
+                    val active = provider.takeIf { it in selection } ?: selection.keys.first()
+                    val title = name.trim()
+                    val previous = subscriptions.orEmpty()
                     saving = true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
+                            subscriptions = withContext(Dispatchers.IO) {
+                                val links = linkedMapOf<String, String>()
+                                for (entry in chosen) {
+                                    val saved = initial.links[entry.password]?.takeIf { initial.accounts == selection && initial.provider == active }
+                                    val secondsLeft = entry.expiresAt - System.currentTimeMillis() / 1000
+                                    val days = ((secondsLeft + 86_399) / 86_400).coerceIn(1, 365).toInt()
+                                    links[entry.password] = saved ?: bindAccessLink(context, server, selection, active,
+                                        entry.label.ifBlank { "MRTT" }, days, entry.password)
+                                }
+                                val updated = previous.filterNot { it.id == initial.id } + AccessSubscription(initial.id, title, links.keys.toSet(), selection, active, links)
                                 val data = JSONArray()
-                                for (item in updated) data.put(JSONObject().put("id", item.id).put("name", item.name).put("members", JSONArray(item.passwords.toList())))
+                                for (item in updated) data.put(JSONObject().put("id", item.id).put("name", item.name)
+                                    .put("members", JSONArray(item.passwords.toList())).put("accounts", JSONObject(item.accounts))
+                                    .put("provider", item.provider).put("links", JSONObject(item.links)))
                                 check(storage.edit().putString(server.id, secrets.encrypt(data.toString())).commit())
+                                updated
                             }
-                            subscriptions = updated
                             editing = null
                             message = ""
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }

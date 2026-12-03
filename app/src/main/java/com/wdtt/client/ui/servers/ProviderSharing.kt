@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -69,20 +67,25 @@ internal fun VkOwnerDialog(server: ManagedServer, existingId: String? = null, on
 }
 
 @Composable
-internal fun ShareProviderDialog(server: ManagedServer, onClose: () -> Unit) {
+internal fun ProviderAccountFields(
+    server: ManagedServer,
+    selected: Map<String, String>,
+    preferred: String,
+    enabled: Boolean,
+    onSelected: (Map<String, String>) -> Unit,
+    onPreferred: (String) -> Unit,
+    manage: Boolean = false,
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var accounts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var selected by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var preferred by remember { mutableStateOf("vk") }
-    var name by remember { mutableStateOf(server.name.ifBlank { "MRTT" }) }
-    var days by remember { mutableStateOf("30") }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var refreshAccount by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val links = remember { mutableStateListOf<Pair<String, String>>() }
+    var revision by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(server.id) {
+    LaunchedEffect(server.id, revision) {
+        busy = true
+        message = ""
         try {
             accounts = withContext(Dispatchers.IO) {
                 ManagedServerSSH.connect(context, server).use { ssh ->
@@ -98,90 +101,61 @@ internal fun ShareProviderDialog(server: ManagedServer, onClose: () -> Unit) {
         } finally { busy = false }
     }
 
-    MrttDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text("Раздать доступ MRTT") }, text = {
-        Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Выберите по одному аккаунту VK и MAX. Ссылка не содержит сессий.")
-            accounts.forEach { (id, provider) ->
-                Row {
-                    FilterChip(selected = selected[provider] == id, enabled = !busy, onClick = {
-                        selected = if (selected[provider] == id) selected - provider else selected + (provider to id)
-                    }, label = { Text("${provider.uppercase()} · $id", maxLines = 1) }, modifier = Modifier.weight(1f))
-                    TextButton(enabled = !busy, onClick = { refreshAccount = provider to id }) { Text("Обновить") }
-                }
-            }
-            if (selected.size > 1) {
-                Text("Транспорт при импорте")
-                ConnectionModeSwitch(listOf(ConnectionModeOption("vk", "VK"), ConnectionModeOption("max", "MAX")),
-                    preferred, !busy, { preferred = it })
-            }
-            OutlinedTextField(name, { name = it.take(100) }, label = { Text("Название профиля") }, singleLine = true)
-            OutlinedTextField(days, { days = it.filter(Char::isDigit).take(3) }, label = { Text("Срок доступа, дней") }, singleLine = true)
-            if (message.isNotEmpty()) Text(message)
-            if (links.isNotEmpty()) {
-                TextButton(onClick = { copyAccessLink(context, links.last().second) }) { Text("Копировать последнюю mrtt://") }
-                TextButton(onClick = { copyAccessLink(context, LegacyMrttLink.shareSubscription(server.name.ifBlank { "MRTT" }, links.toList())) }) {
-                    Text("Копировать mrttsub:// (${links.size})")
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Аккаунты транспорта", style = MaterialTheme.typography.titleSmall)
+        accounts.forEach { (id, provider) ->
+            Row {
+                val label = "${provider.uppercase()} · $id"
+                if (manage) {
+                    Text(label, Modifier.weight(1f).align(androidx.compose.ui.Alignment.CenterVertically))
+                    TextButton(enabled = enabled && !busy, onClick = { refreshAccount = provider to id }) { Text("Обновить") }
+                } else FilterChip(selected = selected[provider] == id, enabled = enabled && !busy, onClick = {
+                    onSelected(if (selected[provider] == id) selected - provider else selected + (provider to id))
+                }, label = { Text(label, maxLines = 1) }, modifier = Modifier.weight(1f))
             }
         }
-    }, confirmButton = {
-        TextButton(enabled = !busy && selected.isNotEmpty() && (days.toIntOrNull() ?: 0) in 1..365 && links.size < 100,
-            onClick = {
-                val selection = selected
-                val label = name.ifBlank { "MRTT" }
-                val lifetime = days.toInt()
-                val active = preferred.takeIf { it in selection } ?: selection.keys.first()
-                scope.launch {
-                    busy = true
-                    try {
-                        val link = issueAccessLink(context, server, selection, active, label, lifetime)
-                        links.add(label to link)
-                        copyAccessLink(context, link)
-                        message = "Ссылка скопирована. Добавьте другие профили, если нужна подписка."
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        message = "Не удалось выдать ссылку. Проверьте деплой, сертификат и SSH."
-                    } finally { busy = false }
-                }
-            }) { Text(if (busy) "Подождите…" else "Создать ссылку") }
-    }, dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Закрыть") } })
+        if (manage) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(enabled = enabled && !busy, onClick = { refreshAccount = "vk" to "" }) { Text("Привязать VK") }
+            TextButton(enabled = enabled && !busy, onClick = { refreshAccount = "max" to "" }) { Text("Привязать MAX") }
+        }
+        if (selected.size > 1) {
+            Text("Транспорт при импорте")
+            ConnectionModeSwitch(listOf(ConnectionModeOption("vk", "VK"), ConnectionModeOption("max", "MAX")),
+                preferred, enabled && !busy, onPreferred)
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (message.isNotEmpty()) Text(if (!manage && accounts.isEmpty()) "$message Раздел «Управление аккаунтами» находится в «Пользователях»." else message)
+    }
     refreshAccount?.let { (provider, id) ->
-        if (provider == "max") MaxOwnerDialog(server, id) { refreshAccount = null }
-        else VkOwnerDialog(server, id) { refreshAccount = null }
+        val close: () -> Unit = { refreshAccount = null; revision++ }
+        if (provider == "max") MaxOwnerDialog(server, id.takeIf(String::isNotBlank), onClose = close)
+        else VkOwnerDialog(server, id.takeIf(String::isNotBlank), onClose = close)
     }
 }
 
-private suspend fun issueAccessLink(context: Context, server: ManagedServer, accounts: Map<String, String>, active: String, name: String, days: Int): String {
+internal suspend fun bindAccessLink(context: Context, server: ManagedServer, accounts: Map<String, String>, preferred: String,
+    name: String, days: Int, password: String): String {
     require(server.adminApiToken.isNotBlank() && server.adminCertPin.isNotBlank())
     val host = PeerAddress.host(server.ip).removeSurrounding("[", "]")
     val address = if (':' in host) "[$host]" else host
     val peer = "$address:${if (server.manualPortsEnabled) server.dtlsPort else 56000}"
     val endpoint = "https://$address:$bindingPort/api/turn-binding"
-    AdminApiClient.configureServer(server.ip, server.adminCertPin)
-    val issued = AdminApiClient.createPassword(server.ip, bindingPort, server.adminApiToken, "", days, -1, name)
-    val password = (issued as? AdminApiClient.Result.Success)?.value?.password ?: error("failed to create connection access")
-    try {
-        val keys = withContext(Dispatchers.IO) {
-            val body = JSONObject().put("accounts", JSONArray(accounts.values.toList())).put("peer", peer).put("days", days)
-                .put("password", password)
-            ManagedServerSSH.connect(context, server).use { ssh ->
-                JSONObject(ssh.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --issue-turn-binding", body.toString().toByteArray()))
-            }
+    val keys = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("accounts", JSONArray(accounts.values.toList())).put("peer", peer).put("days", days)
+            .put("password", password)
+        ManagedServerSSH.connect(context, server).use { ssh ->
+            val payload = body.toString().toByteArray()
+            try {
+                JSONObject(ssh.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --issue-turn-binding", payload))
+            } finally { payload.fill(0) }
         }
-        val grants = accounts.keys.map { provider ->
-            TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
-                .put("grant", keys.getString(provider)).put("pin", server.adminCertPin).toString())
-        }
-        val link = LegacyMrttLink.shareProfile(name, password, ProfileTurnBindings(active, grants, defaultTunnel = true))
-        withContext(Dispatchers.IO) { saveManagedAccessLink(context, server.id, password, link) }
-        return link
-    } catch (error: Exception) {
-        withContext(kotlinx.coroutines.NonCancellable) {
-            AdminApiClient.deletePassword(server.ip, bindingPort, server.adminApiToken, password)
-        }
-        throw error
     }
+    val grants = accounts.keys.map { provider ->
+        TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
+            .put("grant", keys.getString(provider)).put("pin", server.adminCertPin).toString())
+    }
+    val active = preferred.takeIf { it in accounts } ?: accounts.keys.first()
+    return LegacyMrttLink.shareProfile(name, password, ProfileTurnBindings(active, grants, defaultTunnel = true))
 }
 
 private fun accessLinkKey(serverId: String, password: String): String {
@@ -189,7 +163,7 @@ private fun accessLinkKey(serverId: String, password: String): String {
     return "$serverId:${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)}"
 }
 
-private fun saveManagedAccessLink(context: Context, serverId: String, password: String, link: String) {
+internal fun saveManagedAccessLink(context: Context, serverId: String, password: String, link: String) {
     val values = context.getSharedPreferences("managed_access_links", Context.MODE_PRIVATE)
     check(values.edit().putString(accessLinkKey(serverId, password), SecureStringStore(context).encrypt(link)).commit())
 }

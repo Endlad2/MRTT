@@ -52,7 +52,7 @@ func loadTurnBinding(peer string) (*turnBinding, error) {
 		if !strings.HasPrefix(pin, "sha256/") || err != nil || len(digest) != sha256.Size {
 			return nil, errors.New("неверный отпечаток сервера привязки")
 		}
-		// The link pins the server key, including for self-signed deployments.
+		// App-managed deployments pin the certificate DER; key pins are also supported.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{
 			MinVersion: tls.VersionTLS12, InsecureSkipVerify: true,
@@ -63,7 +63,9 @@ func loadTurnBinding(peer string) (*turnBinding, error) {
 				cert := state.PeerCertificates[0]
 				now := time.Now()
 				key := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-				if now.Before(cert.NotBefore) || now.After(cert.NotAfter) || subtle.ConstantTimeCompare(digest, key[:]) != 1 {
+				certificate := sha256.Sum256(cert.Raw)
+				matches := subtle.ConstantTimeCompare(digest, certificate[:]) | subtle.ConstantTimeCompare(digest, key[:])
+				if now.Before(cert.NotBefore) || now.After(cert.NotAfter) || matches != 1 {
 					return errors.New("сертификат сервера привязки не совпадает с профилем")
 				}
 				return nil

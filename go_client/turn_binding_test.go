@@ -22,11 +22,9 @@ func TestBindingUsesPinnedCertificate(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"username": "u", "password": "p", "urls": []string{"turn:127.0.0.1:3478"}, "expires_at": time.Now().Add(time.Minute).Unix()})
 	}))
 	defer server.Close()
-	for _, correct := range []bool{true, false} {
-		pin := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
-		if !correct {
-			pin[0] ^= 1
-		}
+	for _, input := range [][]byte{server.Certificate().Raw, server.Certificate().RawSubjectPublicKeyInfo, []byte("wrong pin")} {
+		correct := string(input) != "wrong pin"
+		pin := sha256.Sum256(input)
 		t.Setenv("MRTT_BINDING_PROVIDER", "max")
 		t.Setenv("MRTT_BINDING_URL", server.URL+"/api/turn-binding")
 		t.Setenv("MRTT_BINDING_GRANT", grant)

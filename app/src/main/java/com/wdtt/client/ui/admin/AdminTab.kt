@@ -92,6 +92,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack: () -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -214,7 +215,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     Box {
                         TextButton(onClick = { showActions = true }) { Text("Ещё") }
                         DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
-                            for (action in listOf("Привязать VK", "Привязать MAX", "Раздать доступ", "Каскад")) {
+                            for (action in listOf("Каскад")) {
                                 DropdownMenuItem(text = { Text(action) }, onClick = {
                                     showActions = false
                                     providerAction = action
@@ -224,6 +225,14 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     }
                 }
 
+                if (providerAction == "accounts") {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { providerAction = "" }) { Text("Назад к профилям") }
+                        Text("Управление аккаунтами", style = MaterialTheme.typography.titleLarge)
+                        ProviderAccountFields(server, emptyMap(), "vk", true, {}, {}, manage = true)
+                    }
+                } else {
                 if (!subscriptionsSelected) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { showCreateSheet = true }, modifier = Modifier.fillMaxWidth(),
@@ -231,6 +240,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     OutlinedButton(onClick = { createSubscriptionOnEntry = true; subscriptionsSelected = true },
                         modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.CircleShape) { Text("Создать подписку") }
                     TextButton(onClick = { createSubscriptionOnEntry = false; subscriptionsSelected = true }) { Text("Подписки") }
+                    TextButton(onClick = { providerAction = "accounts" }) { Text("Управление аккаунтами") }
                 } else {
                     TextButton(onClick = { subscriptionsSelected = false }, modifier = Modifier.padding(horizontal = 20.dp)) {
                         Text("Назад к профилям")
@@ -336,30 +346,51 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         item { Spacer(modifier = Modifier.height(96.dp)) }
                     }
                 }
+                }
             }
         }
     }
 
     when (providerAction) {
-        "Привязать VK" -> VkOwnerDialog(server) { providerAction = "" }
-        "Привязать MAX" -> MaxOwnerDialog(server) { providerAction = "" }
-        "Раздать доступ" -> ShareProviderDialog(server) { providerAction = ""; refresh() }
         "Каскад" -> ServerCascadeDialog(server, servers) { providerAction = "" }
     }
 
     if (showCreateSheet) {
+        var saving by remember { mutableStateOf(false) }
+        var failure by remember { mutableStateOf("") }
         PasswordFormSheet(
             existing = null,
+            server = server,
+            saving = saving,
+            failure = failure,
             onDismiss = { showCreateSheet = false },
-            onSubmit = { label, days, maxDevices ->
+            onSubmit = { label, days, maxDevices, accounts, provider ->
+                saving = true
+                failure = ""
                 scope.launch {
-                    val result = AdminApiClient.createPassword(deployIp, serverPort, deployMainPassword, "", days ?: 30, maxDevices, label)
-                    if (result is AdminApiClient.Result.Failure) {
-                        errorMessage = result.message
-                    } else {
-                        showCreateSheet = false
-                    }
-                    refresh()
+                    try {
+                        val lifetime = days ?: 30
+                        when (val result = AdminApiClient.createPassword(deployIp, serverPort, deployMainPassword, "", lifetime, maxDevices, label)) {
+                            is AdminApiClient.Result.Failure -> failure = result.message
+                            is AdminApiClient.Result.Success -> {
+                                val entry = result.value
+                                try {
+                                    val link = bindAccessLink(context, server, accounts, provider, label, lifetime, entry.password)
+                                    withContext(Dispatchers.IO) { saveManagedAccessLink(context, server.id, entry.password, link) }
+                                } catch (e: Exception) {
+                                    withContext(kotlinx.coroutines.NonCancellable) {
+                                        AdminApiClient.deletePassword(deployIp, serverPort, deployMainPassword, entry.password)
+                                    }
+                                    throw e
+                                }
+                                showCreateSheet = false
+                                detailsEntry = entry
+                                refresh()
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { failure = "Не удалось сохранить привязку. Проверьте SSH и доступность сервера." }
+                    finally { saving = false }
                 }
             }
         )
@@ -369,7 +400,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
         PasswordFormSheet(
             existing = entry,
             onDismiss = { editEntry = null },
-            onSubmit = { label, days, maxDevices ->
+            onSubmit = { label, days, maxDevices, _, _ ->
                 scope.launch {
                     val result = AdminApiClient.updatePassword(
                         host = deployIp,
@@ -646,8 +677,11 @@ private fun formatBytes(bytes: Long): String {
 @Composable
 private fun PasswordFormSheet(
     existing: AdminApiClient.AdminPassword?,
+    server: ManagedServer? = null,
+    saving: Boolean = false,
+    failure: String = "",
     onDismiss: () -> Unit,
-    onSubmit: (label: String, days: Int?, maxDevices: Int) -> Unit,
+    onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String) -> Unit,
 ) {
     val isEdit = existing != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -657,7 +691,9 @@ private fun PasswordFormSheet(
         mutableStateOf(existing?.maxDevices?.takeIf { it > 0 }?.toString().orEmpty())
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    var accounts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var provider by remember { mutableStateOf("vk") }
+    ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -709,6 +745,8 @@ private fun PasswordFormSheet(
                 )
             }
 
+            if (server != null) ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+            if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
             Button(
                 onClick = {
                     val days = if (isEdit) {
@@ -717,12 +755,12 @@ private fun PasswordFormSheet(
                         daysInput.toIntOrNull()?.coerceIn(1, 365) ?: 30
                     }
                     val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
-                    onSubmit(label.trim(), days, maxDevices)
+                    onSubmit(label.trim(), days, maxDevices, accounts, provider)
                 },
-                enabled = label.isNotBlank(),
+                enabled = !saving && label.isNotBlank() && (server == null || accounts.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (isEdit) "Сохранить" else "Создать")
+                Text(if (saving) "Создаём…" else if (isEdit) "Сохранить" else "Создать")
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
