@@ -371,15 +371,20 @@ class SettingsStore(context: Context) {
         val srtp: String = "auto",
         val turn: String = TURN_TRANSPORT_TCP,
         val workers: Int = 9,
+        val vkWorkers: Int? = null,
+        val maxWorkers: Int? = null,
+        val preferredProvider: String? = null,
     )
 
+    private fun transportProviderKey(profileId: String) = stringPreferencesKey("preferred_provider_$profileId")
+
     internal fun transportProvider(profileId: String): Flow<String?> = dataStore.data.map {
-        it[stringPreferencesKey("preferred_provider_$profileId")]
+        it[transportProviderKey(profileId)]
     }
 
     internal suspend fun saveTransportProvider(profileId: String, provider: String) {
         require(provider == "vk" || provider == "max")
-        dataStore.edit { it[stringPreferencesKey("preferred_provider_$profileId")] = provider }
+        dataStore.edit { it[transportProviderKey(profileId)] = provider }
     }
 
     private fun readSrtpMode(prefs: androidx.datastore.preferences.core.Preferences): String = when (prefs[SRTP_MODE]) {
@@ -404,10 +409,12 @@ class SettingsStore(context: Context) {
         val peer = prefs[PEER].orEmpty()
         val manual = prefs[MANUAL_PORTS_ENABLED] ?: false
         val endpoint = if (peer.isBlank()) "" else PeerAddress.ensurePort(peer, if (manual) prefs[SERVER_DTLS_PORT] ?: 56000 else 56000)
-        TransportScreenState(prefs[CURRENT_PROFILE_ID].orEmpty(), endpoint, readSrtpMode(prefs),
+        val profileId = prefs[CURRENT_PROFILE_ID].orEmpty()
+        TransportScreenState(profileId, endpoint, readSrtpMode(prefs),
             prefs[TURN_TRANSPORT]?.let(::normalizeTurnTransport)
                 ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP,
-            prefs[WORKERS_PER_HASH] ?: 9)
+            prefs[WORKERS_PER_HASH] ?: 9, prefs[transportWorkersKey(profileId, "vk")],
+            prefs[transportWorkersKey(profileId, "max")], prefs[transportProviderKey(profileId)])
     }
     val turnHosts: Flow<String> = dataStore.data.map { it[TURN_HOSTS] ?: "" }
     val sni: Flow<String> = dataStore.data.map { it[SNI] ?: "" }
@@ -697,10 +704,14 @@ class SettingsStore(context: Context) {
         dataStore.edit { prefs -> prefs[SERVER_RAW_PORT] = port.coerceIn(1, 65535) }
     }
 
-    suspend fun saveWorkerCount(profileId: String, workers: Int) {
-        dataStore.edit { prefs ->
-            if (prefs[CURRENT_PROFILE_ID].orEmpty() == profileId) prefs[WORKERS_PER_HASH] = workers.coerceIn(1, 100)
-        }
+    private fun transportWorkersKey(profileId: String, provider: String) = intPreferencesKey("transport_workers_${provider}_$profileId")
+
+    internal fun transportWorkers(profileId: String, provider: String): Flow<Int?> = dataStore.data.map {
+        it[transportWorkersKey(profileId, provider)]
+    }
+
+    internal suspend fun saveTransportWorkers(profileId: String, provider: String, workers: Int) {
+        dataStore.edit { it[transportWorkersKey(profileId, provider)] = workers.coerceIn(1, 100) }
     }
 
     suspend fun saveDirectMode(enabled: Boolean) {

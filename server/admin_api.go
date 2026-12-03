@@ -126,10 +126,7 @@ func toAdminPasswordView(pass string, entry *PasswordEntry) adminPasswordView {
 	if len(deviceIDs) == 0 && entry.DeviceID != "" {
 		deviceIDs = []string{entry.DeviceID}
 	}
-	maxDevs := entry.MaxDevices
-	if maxDevs <= 0 {
-		maxDevs = 1
-	}
+	maxDevs := entry.deviceLimit()
 
 	activeDevicesMu.Lock()
 	active := 0
@@ -188,7 +185,7 @@ func handleAdminListPasswords(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /admin/passwords — создать новый пароль
-// Form: vk_hash (required), days (optional, default 30), max_devices (optional, default 1),
+// Form: vk_hash (legacy optional), days (default 30), max_devices (-1 for unlimited),
 // ports (optional), label (optional — имя человека/заметка, если пусто — авто "Доступ N")
 func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 	setAdminCORSHeaders(w, "POST")
@@ -218,8 +215,8 @@ func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 	maxDevices := 1
 	if v := r.FormValue("max_devices"); v != "" {
 		parsed, err := strconv.Atoi(v)
-		if err != nil || parsed < 1 {
-			writeAdminError(w, http.StatusBadRequest, "max_devices must be a positive number")
+		if err != nil || (parsed != -1 && parsed < 1) {
+			writeAdminError(w, http.StatusBadRequest, "max_devices must be positive or -1 for unlimited")
 			return
 		}
 		maxDevices = parsed
@@ -323,9 +320,9 @@ func handleAdminUpdatePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Form.Has("max_devices") {
 		parsed, err := strconv.Atoi(r.FormValue("max_devices"))
-		if err != nil || parsed < 1 {
+		if err != nil || (parsed != -1 && parsed < 1) {
 			dbMutex.Unlock()
-			writeAdminError(w, http.StatusBadRequest, "max_devices must be a positive number")
+			writeAdminError(w, http.StatusBadRequest, "max_devices must be positive or -1 for unlimited")
 			return
 		}
 		entry.MaxDevices = parsed

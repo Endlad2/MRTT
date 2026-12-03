@@ -73,19 +73,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wdtt.client.AdminApiClient
+import com.wdtt.client.ConnectionProfile
+import com.wdtt.client.LegacyMrttLink
+import com.wdtt.client.PeerAddress
 import com.wdtt.client.ManagedServer
 import com.wdtt.client.WDTTColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URLEncoder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
+fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -105,13 +111,16 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
     var detailsEntry by remember { mutableStateOf<AdminApiClient.AdminPassword?>(null) }
     var editEntry by remember { mutableStateOf<AdminApiClient.AdminPassword?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showActions by remember { mutableStateOf(false) }
+    var providerAction by remember { mutableStateOf("") }
+    var subscriptionsSelected by rememberSaveable { mutableStateOf(false) }
+    var createSubscriptionOnEntry by remember { mutableStateOf(false) }
 
     val filteredPasswords = remember(passwords, searchQuery) {
         val q = searchQuery.trim()
         if (q.isBlank()) passwords else passwords.filter { entry ->
             entry.label.contains(q, ignoreCase = true) ||
-                entry.password.contains(q, ignoreCase = true) ||
-                entry.vkHash.contains(q, ignoreCase = true)
+                entry.password.contains(q, ignoreCase = true)
         }
     }
 
@@ -202,16 +211,33 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { showCreateSheet = true }) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "Создать пароль",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Box {
+                        TextButton(onClick = { showActions = true }) { Text("Ещё") }
+                        DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                            for (action in listOf("Привязать VK", "Привязать MAX", "Раздать доступ", "Каскад")) {
+                                DropdownMenuItem(text = { Text(action) }, onClick = {
+                                    showActions = false
+                                    providerAction = action
+                                })
+                            }
+                        }
                     }
                 }
 
-                OutlinedTextField(
+                if (!subscriptionsSelected) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { showCreateSheet = true }, modifier = Modifier.fillMaxWidth(),
+                        shape = androidx.compose.foundation.shape.CircleShape) { Text("Создать конфиг") }
+                    OutlinedButton(onClick = { createSubscriptionOnEntry = true; subscriptionsSelected = true },
+                        modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.CircleShape) { Text("Создать подписку") }
+                    TextButton(onClick = { createSubscriptionOnEntry = false; subscriptionsSelected = true }) { Text("Подписки") }
+                } else {
+                    TextButton(onClick = { subscriptionsSelected = false }, modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Text("Назад к профилям")
+                    }
+                }
+
+                if (!subscriptionsSelected) OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
@@ -243,7 +269,9 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
                     }
                 }
 
-                if (isLoading && passwords.isEmpty()) {
+                if (subscriptionsSelected) {
+                    AccessSubscriptions(server, passwords, createSubscriptionOnEntry, Modifier.weight(1f))
+                } else if (isLoading && passwords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -312,13 +340,20 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
         }
     }
 
+    when (providerAction) {
+        "Привязать VK" -> VkOwnerDialog(server) { providerAction = "" }
+        "Привязать MAX" -> MaxOwnerDialog(server) { providerAction = "" }
+        "Раздать доступ" -> ShareProviderDialog(server) { providerAction = ""; refresh() }
+        "Каскад" -> ServerCascadeDialog(server, servers) { providerAction = "" }
+    }
+
     if (showCreateSheet) {
         PasswordFormSheet(
             existing = null,
             onDismiss = { showCreateSheet = false },
-            onSubmit = { label, vkHash, days, maxDevices ->
+            onSubmit = { label, days, maxDevices ->
                 scope.launch {
-                    val result = AdminApiClient.createPassword(deployIp, serverPort, deployMainPassword, vkHash, days ?: 30, maxDevices, label)
+                    val result = AdminApiClient.createPassword(deployIp, serverPort, deployMainPassword, "", days ?: 30, maxDevices, label)
                     if (result is AdminApiClient.Result.Failure) {
                         errorMessage = result.message
                     } else {
@@ -334,7 +369,7 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
         PasswordFormSheet(
             existing = entry,
             onDismiss = { editEntry = null },
-            onSubmit = { label, vkHash, days, maxDevices ->
+            onSubmit = { label, days, maxDevices ->
                 scope.launch {
                     val result = AdminApiClient.updatePassword(
                         host = deployIp,
@@ -342,7 +377,7 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
                         adminPassword = deployMainPassword,
                         password = entry.password,
                         label = label,
-                        vkHash = vkHash,
+                        vkHash = null,
                         maxDevices = maxDevices,
                         days = days,
                     )
@@ -362,8 +397,10 @@ fun AccessListScreen(server: ManagedServer, onBack: () -> Unit) {
     detailsEntry?.let { entry ->
         PasswordDetailsSheet(
             entry = entry,
+            serverId = server.id,
             host = deployIp,
             port = serverPort,
+            peerPort = if (server.manualPortsEnabled) server.dtlsPort else 56000,
             adminPassword = deployMainPassword,
             onDismiss = { detailsEntry = null },
             onEdit = {
@@ -489,7 +526,7 @@ private fun AdminPasswordCard(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             InfoStat(label = "Истекает", value = expiresText, modifier = Modifier.weight(1f))
-            InfoStat(label = "Устройства", value = "${entry.deviceIds.size}/${entry.maxDevices}", modifier = Modifier.weight(1f))
+            InfoStat(label = "Устройства", value = "${entry.deviceIds.size}/${entry.maxDevices.takeIf { it > 0 } ?: "∞"}", modifier = Modifier.weight(1f))
             InfoStat(label = "Трафик", value = formatBytes(entry.upBytes + entry.downBytes), modifier = Modifier.weight(1f))
         }
 
@@ -610,27 +647,14 @@ private fun formatBytes(bytes: Long): String {
 private fun PasswordFormSheet(
     existing: AdminApiClient.AdminPassword?,
     onDismiss: () -> Unit,
-    onSubmit: (label: String, vkHash: String, days: Int?, maxDevices: Int) -> Unit,
+    onSubmit: (label: String, days: Int?, maxDevices: Int) -> Unit,
 ) {
     val isEdit = existing != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var label by rememberSaveable(existing?.password) { mutableStateOf(existing?.label.orEmpty()) }
-    // Сервер хранит и принимает несколько VK-хешей одной строкой через
-    // запятую (см. go_client/group.go ParseHashes) — в форме это список для
-    // удобного добавления/удаления по одному, при отправке склеивается
-    // обратно в CSV-строку, формат на проводе не меняется.
-    var hashList by rememberSaveable(existing?.password) {
-        mutableStateOf(
-            existing?.vkHash.orEmpty()
-                .split(',', ';', '\n')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .ifEmpty { listOf("") }
-        )
-    }
     var daysInput by rememberSaveable(existing?.password) { mutableStateOf(if (isEdit) "" else "30") }
     var maxDevicesInput by rememberSaveable(existing?.password) {
-        mutableStateOf((existing?.maxDevices ?: 1).toString())
+        mutableStateOf(existing?.maxDevices?.takeIf { it > 0 }?.toString().orEmpty())
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -642,7 +666,7 @@ private fun PasswordFormSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                if (isEdit) "Редактировать доступ" else "Новый пароль доступа",
+                if (isEdit) "Редактировать профиль" else "Новый профиль",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -655,45 +679,6 @@ private fun PasswordFormSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "VK хеши",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                hashList.forEachIndexed { index, value ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = value,
-                            onValueChange = { new ->
-                                hashList = hashList.toMutableList().also { it[index] = new }
-                            },
-                            label = { Text(if (hashList.size > 1) "Хеш ${index + 1}" else "VK хеш") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (hashList.size > 1) {
-                            IconButton(onClick = {
-                                hashList = hashList.toMutableList().also { it.removeAt(index) }
-                            }) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "Удалить хеш",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-                TextButton(onClick = { hashList = hashList + "" }) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Добавить хеш")
-                }
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -710,6 +695,7 @@ private fun PasswordFormSheet(
                     value = maxDevicesInput,
                     onValueChange = { value -> if (value.all { it.isDigit() } && value.length <= 2) maxDevicesInput = value },
                     label = { Text("Устройств") },
+                    placeholder = { Text("Без лимита") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
@@ -723,8 +709,6 @@ private fun PasswordFormSheet(
                 )
             }
 
-            val combinedHashes = hashList.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
-
             Button(
                 onClick = {
                     val days = if (isEdit) {
@@ -732,10 +716,10 @@ private fun PasswordFormSheet(
                     } else {
                         daysInput.toIntOrNull()?.coerceIn(1, 365) ?: 30
                     }
-                    val maxDevices = maxDevicesInput.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    onSubmit(label.trim(), combinedHashes, days, maxDevices)
+                    val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
+                    onSubmit(label.trim(), days, maxDevices)
                 },
-                enabled = combinedHashes.isNotBlank(),
+                enabled = label.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (isEdit) "Сохранить" else "Создать")
@@ -745,18 +729,14 @@ private fun PasswordFormSheet(
     }
 }
 
-/**
- * Клик по карточке — сразу готовые ссылки qWDTT (qwdtt://config, наш
- * основной формат с QR) и легаси WDTT (wdtt://host:port:port:port:pass:hash,
- * см. parseQrConfig в ProfilesTab.kt) плюс QR-код на первую из них, чтобы
- * не объяснять человеку вручную, что вводить в приложение.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PasswordDetailsSheet(
     entry: AdminApiClient.AdminPassword,
+    serverId: String,
     host: String,
     port: Int,
+    peerPort: Int,
     adminPassword: String,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
@@ -765,35 +745,19 @@ private fun PasswordDetailsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var qrBitmap by remember(entry.password) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var unbindingDeviceId by remember(entry.password) { mutableStateOf<String?>(null) }
 
-    val qwdttLink = remember(entry, host, port) {
-        val peer = "$host:$port"
-        val nameEsc = URLEncoder.encode(entry.label.ifBlank { entry.password }, "UTF-8")
-        val peerEsc = URLEncoder.encode(peer, "UTF-8")
-        val hashesEsc = URLEncoder.encode(entry.vkHash, "UTF-8")
-        val passEsc = URLEncoder.encode(entry.password, "UTF-8")
-        val extra = buildString {
-            if (entry.diagKey.isNotBlank()) append("&dk=").append(URLEncoder.encode(entry.diagKey, "UTF-8"))
-            if (entry.rawPort > 0) append("&raw=").append(entry.rawPort)
-            if (entry.directPort > 0) append("&direct=").append(entry.directPort)
+    val link by produceState<String?>(null, entry, host, peerPort) {
+        value = withContext(Dispatchers.IO) {
+            managedAccessLink(context, serverId, entry.password) ?: accessProfileLink(entry, host, peerPort)
         }
-        "qwdtt://config?name=$nameEsc&peer=$peerEsc&hashes=$hashesEsc&workers=18&port=9000&pass=$passEsc$extra"
     }
-    val wdttLink = remember(entry, host, port) {
-        // wdtt://<server_ip>:<dtls_port>:<wg_port>:<local_port>:<password>:<vk_hash>
-        // wg_port/local_port тут неизвестны админ-API — используем те же
-        // дефолты, что и остальной клиент (56001/9000).
-        "wdtt://$host:$port:56001:9000:${entry.password}:${entry.vkHash}"
-    }
-
-    LaunchedEffect(qwdttLink) {
-        scope.launch(Dispatchers.Default) {
-            val bmp = generateQrCode(qwdttLink, 600)
-            withContext(Dispatchers.Main) { qrBitmap = bmp }
-        }
+    val mrttLink = link ?: return
+    LaunchedEffect(mrttLink) {
+        qrBitmap = withContext(Dispatchers.Default) { generateQrCode(mrttLink, 600) }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -847,16 +811,9 @@ private fun PasswordDetailsSheet(
 
             LinkRow(
                 label = "Ссылка подключения",
-                value = qwdttLink,
+                value = mrttLink,
                 onCopy = {
-                    clipboard.setText(AnnotatedString(qwdttLink))
-                },
-            )
-            LinkRow(
-                label = "Ссылка WDTT (легаси)",
-                value = wdttLink,
-                onCopy = {
-                    clipboard.setText(AnnotatedString(wdttLink))
+                    clipboard.setText(AnnotatedString(mrttLink))
                 },
             )
 
@@ -871,7 +828,7 @@ private fun PasswordDetailsSheet(
             ) {
                 InfoStat(
                     label = "Устройства",
-                    value = "${entry.deviceIds.size}/${entry.maxDevices}",
+                    value = "${entry.deviceIds.size}/${entry.maxDevices.takeIf { it > 0 } ?: "∞"}",
                     modifier = Modifier.weight(1f),
                 )
                 InfoStat(
@@ -935,6 +892,14 @@ private fun PasswordDetailsSheet(
             Spacer(modifier = Modifier.height(12.dp))
         }
     }
+}
+
+internal fun accessProfileLink(entry: AdminApiClient.AdminPassword, host: String, peerPort: Int): String {
+    val hostname = PeerAddress.host(host).removeSurrounding("[", "]")
+    val address = if (':' in hostname) "[$hostname]" else hostname
+    val name = entry.label.ifBlank { "MRTT $hostname" }
+    return LegacyMrttLink.shareProfile(ConnectionProfile("", name, "$address:$peerPort", "", 9, 9000,
+        entry.password, diagKey = entry.diagKey))
 }
 
 @Composable

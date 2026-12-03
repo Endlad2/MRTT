@@ -180,7 +180,7 @@ private fun AccessListHost(
     }
 
     if (server != null) {
-        AccessListScreen(server = server, onBack = onBack)
+        AccessListScreen(server = server, servers = servers, onBack = onBack)
     } else {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -202,10 +202,6 @@ private fun ServerOverviewHost(
     var showActions by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
-    var showMaxOwner by remember { mutableStateOf(false) }
-    var showVkOwner by remember { mutableStateOf(false) }
-    var showShare by remember { mutableStateOf(false) }
-    var showCascade by remember { mutableStateOf(false) }
     var showInstall by remember { mutableStateOf(false) }
     var showUninstall by remember { mutableStateOf(false) }
 
@@ -228,16 +224,8 @@ private fun ServerOverviewHost(
             showActions = showActions,
             onShowActions = { showActions = it },
             onRename = { showRename = true },
-            onBindMax = { showMaxOwner = true },
-            onBindVk = { showVkOwner = true },
-            onShare = { showShare = true },
-            onCascade = { showCascade = true },
             onDelete = { showDeleteConfirm = true },
         )
-        if (showMaxOwner) MaxOwnerDialog(server) { showMaxOwner = false }
-        if (showVkOwner) VkOwnerDialog(server) { showVkOwner = false }
-        if (showShare) ShareProviderDialog(server) { showShare = false }
-        if (showCascade) ServerCascadeDialog(server, servers) { showCascade = false }
         if (showInstall) ServerInstallDialog(server) { showInstall = false }
         if (showUninstall) ServerInstallDialog(server, uninstall = true) { showUninstall = false }
         if (showRename) {
@@ -282,10 +270,6 @@ private fun ServerOverviewScreen(
     showActions: Boolean,
     onShowActions: (Boolean) -> Unit,
     onRename: () -> Unit,
-    onBindMax: () -> Unit,
-    onBindVk: () -> Unit,
-    onShare: () -> Unit,
-    onCascade: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val deployments by DeploymentQueue.entries.collectAsStateWithLifecycle()
@@ -353,22 +337,6 @@ private fun ServerOverviewScreen(
                     DropdownMenuItem(text = { Text("Удалить MRTT с сервера") }, onClick = {
                         onShowActions(false)
                         onUninstall()
-                    })
-                    DropdownMenuItem(text = { Text("Привязать MAX") }, onClick = {
-                        onShowActions(false)
-                        onBindMax()
-                    })
-                    DropdownMenuItem(text = { Text("Привязать VK") }, onClick = {
-                        onShowActions(false)
-                        onBindVk()
-                    })
-                    DropdownMenuItem(text = { Text("Раздать доступ") }, onClick = {
-                        onShowActions(false)
-                        onShare()
-                    })
-                    DropdownMenuItem(text = { Text("Каскад") }, onClick = {
-                        onShowActions(false)
-                        onCascade()
                     })
                     DropdownMenuItem(
                         modifier = Modifier.heightIn(min = 54.dp),

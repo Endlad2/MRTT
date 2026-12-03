@@ -46,7 +46,7 @@ type PasswordEntry struct {
 	Label         string      `json:"label,omitempty"` // понятное имя в боте
 	DeviceID      string      `json:"device_id"`       // Для обратной совместимости, если нужно
 	DeviceIDs     []string    `json:"device_ids"`      // Список привязанных deviceID
-	MaxDevices    int         `json:"max_devices"`     // Максимальное кол-во устройств (0 или 1 = 1 устройство)
+	MaxDevices    int         `json:"max_devices"`     // -1: без лимита; 0: старый лимит в одно устройство
 	ExpiresAt     int64       `json:"expires_at"`      // unix timestamp
 	DownBytes     int64       `json:"down_bytes"`      // скачано клиентом
 	UpBytes       int64       `json:"up_bytes"`        // отдано клиентом
@@ -230,11 +230,15 @@ func reconcileDeviceOwnershipLocked() {
 	}
 }
 
-func (entry *PasswordEntry) canConnectAndBind(deviceID string) bool {
-	limit := entry.MaxDevices
-	if limit <= 0 {
-		limit = 1
+func (entry *PasswordEntry) deviceLimit() int {
+	if entry.MaxDevices == -1 || entry.MaxDevices > 0 {
+		return entry.MaxDevices
 	}
+	return 1
+}
+
+func (entry *PasswordEntry) canConnectAndBind(deviceID string) bool {
+	limit := entry.deviceLimit()
 
 	// Сначала проверяем, привязано ли уже это устройство
 	for _, id := range entry.DeviceIDs {
@@ -256,7 +260,7 @@ func (entry *PasswordEntry) canConnectAndBind(deviceID string) bool {
 	}
 
 	// Если есть свободное место под новое устройство
-	if len(entry.DeviceIDs) < limit {
+	if limit == -1 || len(entry.DeviceIDs) < limit {
 		entry.DeviceIDs = append(entry.DeviceIDs, deviceID)
 		if len(entry.DeviceIDs) == 1 {
 			entry.DeviceID = deviceID
@@ -709,6 +713,17 @@ func validateManagedWGDevices(devices map[string]*ClientDevice) error {
 	return nil
 }
 
+var rawSubnet = netip.MustParsePrefix(rawServerCIDR).Masked()
+
+func isRawClientIP(value string) bool {
+	ip, err := netip.ParseAddr(value)
+	if err != nil || !rawSubnet.Contains(ip) || value == rawServerAddr {
+		return false
+	}
+	last := ip.As4()[3]
+	return last > 0 && last < 255
+}
+
 func getNextRawIP() string {
 	used := make(map[string]bool)
 	for _, dev := range db.Devices {
@@ -716,9 +731,10 @@ func getNextRawIP() string {
 			used[dev.RawIP] = true
 		}
 	}
+	address := rawSubnet.Addr().As4()
 	for b3 := 0; b3 <= 255; b3++ {
 		for b4 := 1; b4 <= 254; b4++ {
-			ip := fmt.Sprintf("10.70.%d.%d", b3, b4)
+			ip := netip.AddrFrom4([4]byte{address[0], address[1], byte(b3), byte(b4)}).String()
 			if ip == rawServerAddr {
 				continue
 			}

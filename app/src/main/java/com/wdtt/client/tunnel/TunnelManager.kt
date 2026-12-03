@@ -410,11 +410,13 @@ object TunnelManager {
                     return@launch
                 }
 
-                val personalMax = binding == null && withContext(Dispatchers.IO) {
-                    TurnBindings(appContext).providerForProfile(params.profileId, params.peer) == "max"
+                val provider = binding?.provider ?: withContext(Dispatchers.IO) {
+                    TurnBindings(appContext).providerForProfile(params.profileId, params.peer)
                 }
-                val totalWorkers = binding?.workerCount(params.workersPerHash)
-                    ?: params.workersPerHash.coerceIn(1, if (personalMax) PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS)
+                val personalMax = binding == null && provider == "max"
+                val requestedWorkers = SettingsStore(appContext).transportWorkers(params.profileId, provider).first() ?: params.workersPerHash
+                val totalWorkers = binding?.workerCount(requestedWorkers)
+                    ?: requestedWorkers.coerceIn(1, if (personalMax) PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS)
                 updateLog("config_info", binding?.let { "${it.label}, потоков=$totalWorkers" }
                     ?: "Аккаунт ${if (personalMax) "MAX" else "VK"}, потоков=$totalWorkers", 1)
 

@@ -35,7 +35,7 @@ def nodes():
 def find(*labels):
     for _ in range(6):
         for node in nodes():
-            if node.get("text") in labels or node.get("content-desc") in labels:
+            if any(" ".join(node.get(attribute, "").split()) in labels for attribute in ("text", "content-desc")):
                 return node
         time.sleep(0.35)
     raise AssertionError(f"missing UI element: {labels}")
@@ -67,7 +67,8 @@ def workers_node():
 
 def set_worker_endpoint(maximum):
     left, top, right, bottom = bounds(workers_node())
-    x = right - 2 if maximum else left + 2
+    inset = (right - left) // 25
+    x = right - inset if maximum else left + inset
     adb("shell", "input", "tap", str(x), str((top + bottom) // 2))
 
 
@@ -78,7 +79,8 @@ def select_transport(label):
 
 def capture_max_login(version):
     tap("Привязать MAX")
-    find("Войдите в MAX по QR-коду", "Войти по номеру телефона", "Войти по QR-коду", "С каким номером телефона хотите войти?")
+    find("Войдите в MAX по QR-коду", "Войти по номеру телефона", "Войти по QR-коду", "С каким номером телефона хотите войти?",
+         "Sign in with QR Code", "Which phone number do you want to sign in with?", "Sign in with phone number")
     capture(version, "max-login")
     tap("Закрыть")
 
@@ -147,13 +149,16 @@ def exercise(version, apk, package):
         set_worker_endpoint(maximum=True)
         find("100")
         select_transport("VK")
-        workers_node()
+        set_worker_endpoint(maximum=True)
         find("90")
         set_worker_endpoint(maximum=False)
         find("1")
         select_transport("MAX")
-        set_worker_endpoint(maximum=True)
+        workers_node()
         find("100")
+        select_transport("VK")
+        workers_node()
+        find("1")
         select_transport("MAX")
 
     tabs = [find(tab) for tab in ("Профили", "Серверы", "Транспорт", "Логи")]

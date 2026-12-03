@@ -30,6 +30,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
@@ -1207,12 +1211,20 @@ class VkAuthActivity : ComponentActivity() {
 
         setContent {
             val store = remember { SettingsStore(this@VkAuthActivity) }
-            val theme by store.themeMode.collectAsStateWithLifecycle(initialValue = "system")
-            WDTTTheme(themeMode = theme, themePalette = "mrtt") {
+            val theme by store.themeMode.collectAsStateWithLifecycle(initialValue = null)
+            WDTTTheme(themeMode = theme ?: return@setContent, themePalette = "mrtt") {
                 var isLoading by rememberSaveable { mutableStateOf(true) }
+                val background = MaterialTheme.colorScheme.background
+                val dark = background.luminance() < .5f
+                androidx.compose.runtime.SideEffect {
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                Box(modifier = Modifier.fillMaxSize().background(background)) {
+                    Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.background
@@ -1246,9 +1258,8 @@ class VkAuthActivity : ComponentActivity() {
                             AndroidView(
                                 modifier = Modifier.fillMaxSize(),
                                 factory = { ctx ->
-                                    WebView(ctx).apply {
+                                    createAuthWebView(ctx, dark, background.toArgb()).apply {
                                         webViewRef = this
-                                        setBackgroundColor(android.graphics.Color.WHITE)
                                         layoutParams = ViewGroup.LayoutParams(
                                             ViewGroup.LayoutParams.MATCH_PARENT,
                                             ViewGroup.LayoutParams.MATCH_PARENT

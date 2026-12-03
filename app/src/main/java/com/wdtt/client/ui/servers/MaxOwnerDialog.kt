@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -44,6 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.wdtt.client.ManagedServer
 import com.wdtt.client.PersonalMax
+import com.wdtt.client.createAuthWebView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -146,7 +148,7 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
     if (opened) {
         Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
-                Column(Modifier.fillMaxSize().imePadding()) {
+                Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Привязка MAX", style = MaterialTheme.typography.titleMedium)
@@ -157,8 +159,7 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                         color = if (failure || loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         AndroidView(factory = { ctx ->
-                            val browser = WebView(ctx).apply {
-                                setBackgroundColor(background)
+                            val browser = createAuthWebView(ctx, pageScheme == "dark", background).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.javaScriptCanOpenWindowsAutomatically = false
@@ -184,7 +185,7 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
 
                                     override fun onPageFinished(v: WebView, url: String) {
                                         if (Uri.parse(url).host == "web.max.ru") {
-                                            v.evaluateJavascript("document.documentElement.style.colorScheme = '$pageScheme'", null)
+                                            v.evaluateJavascript(maxPageTheme(pageScheme), null)
                                         }
                                     }
 
@@ -264,6 +265,22 @@ private fun allowedMAXPage(uri: Uri): Boolean = uri.scheme == "https" && uri.use
     } == true
 
 private fun isMAXScript(uri: Uri): Boolean = uri.host == "web.max.ru" && uri.path.orEmpty().endsWith(".js")
+
+private fun maxPageTheme(scheme: String) = """
+    (() => {
+        if (location.origin !== '$MAX_WEB') return;
+        const root = document.documentElement;
+        root.style.colorScheme = '$scheme';
+        try {
+            const theme = JSON.parse(localStorage.getItem('__oneme_theme') || '{}');
+            if (theme.colorScheme !== '$scheme') {
+                theme.colorScheme = '$scheme';
+                localStorage.setItem('__oneme_theme', JSON.stringify(theme));
+            }
+        } catch (_) {}
+        root.dataset.colorScheme = '$scheme';
+    })()
+""".trimIndent()
 
 private fun maxGroupFromUrl(url: String): String? {
     val uri = Uri.parse(url)

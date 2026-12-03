@@ -485,7 +485,7 @@ setup_nat_and_firewall() {
     fi
 
     # === Forward ===
-    fw_add_forward wdttraw0
+    fw_add_forward mrttraw0
 
     if [ "$FW_BACKEND" = "none" ]; then
         echo "⚠ NAT не настроен автоматически: firewall-бэкенд отсутствует"
@@ -698,6 +698,9 @@ main() {
 
     local action="${1:-install}"
     check_root
+    if systemctl cat wdtt.service >/dev/null 2>&1 && ! systemctl cat wdtt.service | grep -Eq '^ExecStart=.*[[:space:]]--?native-only([[:space:]]|$)'; then
+        die "Обнаружена служба qWDTT/WDTT. Установка из приложения не будет её заменять."
+    fi
     if [ "$UPLOAD_DIR" != /tmp ] && { [[ ! "$UPLOAD_DIR" =~ ^/tmp/mrtt-deploy\.[a-zA-Z0-9]{8}$ ]] || [ ! -d "$UPLOAD_DIR" ] || [ -L "$UPLOAD_DIR" ]; }; then
         die "Некорректный временный каталог установки"
     fi

@@ -403,10 +403,7 @@ func diagStatusText(status string) string {
 // wouldBindDevice — то же решение, что canConnectAndBind, но без записи
 // привязки: диагностика не должна занимать слот устройства.
 func (entry *PasswordEntry) wouldBindDevice(deviceID string) bool {
-	limit := entry.MaxDevices
-	if limit <= 0 {
-		limit = 1
-	}
+	limit := entry.deviceLimit()
 	for _, id := range entry.DeviceIDs {
 		if id == deviceID {
 			return true
@@ -422,7 +419,7 @@ func (entry *PasswordEntry) wouldBindDevice(deviceID string) bool {
 		}
 		bound = 1
 	}
-	return bound < limit
+	return limit == -1 || bound < limit
 }
 
 // diagPasswordStatusLocked — статус пароля для ответа. Под dbMutex.

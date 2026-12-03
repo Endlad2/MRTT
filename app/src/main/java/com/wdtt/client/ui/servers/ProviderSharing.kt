@@ -159,7 +159,7 @@ private suspend fun issueAccessLink(context: Context, server: ManagedServer, acc
     val peer = "$address:${if (server.manualPortsEnabled) server.dtlsPort else 56000}"
     val endpoint = "https://$address:$bindingPort/api/turn-binding"
     AdminApiClient.configureServer(server.ip, server.adminCertPin)
-    val issued = AdminApiClient.createPassword(server.ip, bindingPort, server.adminApiToken, "", days, 1, name)
+    val issued = AdminApiClient.createPassword(server.ip, bindingPort, server.adminApiToken, "", days, -1, name)
     val password = (issued as? AdminApiClient.Result.Success)?.value?.password ?: error("failed to create connection access")
     try {
         val keys = withContext(Dispatchers.IO) {
@@ -173,7 +173,9 @@ private suspend fun issueAccessLink(context: Context, server: ManagedServer, acc
             TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
                 .put("grant", keys.getString(provider)).put("pin", server.adminCertPin).toString())
         }
-        return LegacyMrttLink.shareProfile(name, password, ProfileTurnBindings(active, grants, defaultTunnel = true))
+        val link = LegacyMrttLink.shareProfile(name, password, ProfileTurnBindings(active, grants, defaultTunnel = true))
+        withContext(Dispatchers.IO) { saveManagedAccessLink(context, server.id, password, link) }
+        return link
     } catch (error: Exception) {
         withContext(kotlinx.coroutines.NonCancellable) {
             AdminApiClient.deletePassword(server.ip, bindingPort, server.adminApiToken, password)
@@ -182,7 +184,23 @@ private suspend fun issueAccessLink(context: Context, server: ManagedServer, acc
     }
 }
 
-private fun copyAccessLink(context: Context, link: String) {
+private fun accessLinkKey(serverId: String, password: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(password.toByteArray())
+    return "$serverId:${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)}"
+}
+
+private fun saveManagedAccessLink(context: Context, serverId: String, password: String, link: String) {
+    val values = context.getSharedPreferences("managed_access_links", Context.MODE_PRIVATE)
+    check(values.edit().putString(accessLinkKey(serverId, password), SecureStringStore(context).encrypt(link)).commit())
+}
+
+internal fun managedAccessLink(context: Context, serverId: String, password: String): String? {
+    val encrypted = context.getSharedPreferences("managed_access_links", Context.MODE_PRIVATE)
+        .getString(accessLinkKey(serverId, password), null) ?: return null
+    return SecureStringStore(context).decrypt(encrypted)
+}
+
+internal fun copyAccessLink(context: Context, link: String) {
     val clip = ClipData.newPlainText("MRTT", link)
     if (android.os.Build.VERSION.SDK_INT >= 24) clip.description.extras = PersistableBundle().apply {
         putBoolean("android.content.extra.IS_SENSITIVE", true)

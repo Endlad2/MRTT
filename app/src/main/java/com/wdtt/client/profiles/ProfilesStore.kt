@@ -326,13 +326,6 @@ class ProfilesStore(context: Context) {
         }
     }
 
-    suspend fun saveProfileWorkers(id: String, workers: Int) {
-        if (id.isBlank()) return
-        dataStore.edit { prefs ->
-            if (prefs[nameKey(id)] != null) prefs[workersKey(id)] = workers.coerceIn(1, 100)
-        }
-    }
-
     internal suspend fun encryptedBinding(id: String): String? = dataStore.data.first()[bindingKey(id)]
 
     internal suspend fun updateBinding(id: String, encrypted: String?) {

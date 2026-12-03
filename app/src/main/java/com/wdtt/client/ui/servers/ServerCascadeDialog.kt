@@ -46,7 +46,7 @@ internal fun ServerCascadeDialog(entry: ManagedServer, servers: List<ManagedServ
                         require(secret.size in 1..256 && passwordText.trim() == passwordText &&
                             passwordText.none { it == '|' || it.isISOControl() })
                         ManagedServerSSH.connect(context, selected).use {
-                            it.runRoot("systemctl is-active --quiet wdtt && ip link show wdttraw0 >/dev/null && ss -H -lun 'sport = :$rawPort' | grep -q .")
+                             it.runRoot("systemctl is-active --quiet wdtt && ip link show mrttraw0 >/dev/null && ss -H -lun 'sport = :$rawPort' | grep -q .")
                         }
                     }
                     ManagedServerSSH.connect(context, entry).use { ssh ->

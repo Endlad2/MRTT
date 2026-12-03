@@ -52,9 +52,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
         }
     }
     val bindings = bindingResult?.getOrNull()
-    val providerFlow = remember(store, profileId) { store.transportProvider(profileId) }
-    val preferredProvider by providerFlow.collectAsStateWithLifecycle(initialValue = null)
-    val provider = preferredProvider ?: bindings?.selected ?: "vk"
+    val provider = state.preferredProvider ?: bindings?.selected ?: "vk"
     val serverSelected = bindings?.serverSelected == true
     val binding = bindings?.takeIf { it.serverSelected }?.grants?.firstOrNull { it.provider == provider }
     val bindingMatches = bindings?.active?.peer == endpoint
@@ -189,13 +187,10 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 
             TransportNetworkOptions(store, enabled)
             key(profileId, provider, serverSelected) {
+                val savedWorkers = if (provider == "max") state.maxWorkers else state.vkWorkers
                 val limit = binding?.workers ?: if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS
-                WorkerControls(workers, limit, enabled) { target ->
-                    val id = profileId
-                    scope.launch {
-                        profiles.saveProfileWorkers(id, target)
-                        store.saveWorkerCount(id, target)
-                    }
+                WorkerControls(savedWorkers ?: workers, limit, enabled) { target ->
+                    scope.launch { store.saveTransportWorkers(profileId, provider, target) }
                 }
             }
 

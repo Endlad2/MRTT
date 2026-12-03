@@ -62,9 +62,9 @@ func setupRawNAT(rawIface string) error {
 		setupForwardRules(rawIface)
 		setupRawMSSClamping()
 	case commandExists("nft"):
-		exec.Command("nft", "add", "table", "ip", "wdttraw").Run()
-		exec.Command("nft", "add", "chain", "ip", "wdttraw", "postrouting", "{ type nat hook postrouting priority 100; }").Run()
-		exec.Command("nft", "add", "rule", "ip", "wdttraw", "postrouting", "ip", "saddr", rawServerCIDR, "oifname", extIface, "masquerade").Run()
+		exec.Command("nft", "add", "table", "ip", "mrttraw").Run()
+		exec.Command("nft", "add", "chain", "ip", "mrttraw", "postrouting", "{ type nat hook postrouting priority 100; }").Run()
+		exec.Command("nft", "add", "rule", "ip", "mrttraw", "postrouting", "ip", "saddr", rawServerCIDR, "oifname", extIface, "masquerade").Run()
 		setupForwardRules(rawIface)
 		setupRawMSSClamping()
 	default:
@@ -94,13 +94,13 @@ func setupRawMSSClamping() {
 		return
 	}
 	if commandExists("nft") {
-		exec.Command("nft", "add", "table", "inet", "wdttraw_mangle").Run()
-		exec.Command("nft", "add", "chain", "inet", "wdttraw_mangle", "forward",
+		exec.Command("nft", "add", "table", "inet", "mrttraw_mangle").Run()
+		exec.Command("nft", "add", "chain", "inet", "mrttraw_mangle", "forward",
 			"{ type filter hook forward priority -150; policy accept; }").Run()
-		exec.Command("nft", "add", "rule", "inet", "wdttraw_mangle", "forward",
+		exec.Command("nft", "add", "rule", "inet", "mrttraw_mangle", "forward",
 			"ip", "saddr", rawServerCIDR, "tcp", "flags", "syn",
 			"tcp", "option", "maxseg", "size", "set", "rt", "mtu").Run()
-		exec.Command("nft", "add", "rule", "inet", "wdttraw_mangle", "forward",
+		exec.Command("nft", "add", "rule", "inet", "mrttraw_mangle", "forward",
 			"ip", "daddr", rawServerCIDR, "tcp", "flags", "syn",
 			"tcp", "option", "maxseg", "size", "set", "rt", "mtu").Run()
 	}

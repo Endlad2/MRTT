@@ -408,7 +408,7 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 			setDeviceOwner(dev, password)
 			dev.RawOwnerID = wrapKeyID(password)
 			changed = true
-			if dev.RawIP == "" {
+			if !isRawClientIP(dev.RawIP) {
 				dev.RawIP = getNextRawIP()
 				changed = true
 			}
@@ -463,7 +463,7 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 			setDeviceOwner(dev, password)
 			dev.RawOwnerID = wrapKeyID(password)
 		}
-		if exists && dev.RawIP == "" {
+		if exists && !isRawClientIP(dev.RawIP) {
 			dev.RawIP = getNextRawIP()
 			saveDB()
 		}

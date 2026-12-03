@@ -158,17 +158,19 @@ func main() {
 		log.Fatalf("[CONFIG] network namespace: %v", err)
 	}
 	lockPrefix := filepath.Join("/run/lock", "qwdtt-"+netNS+"-")
-	ifaceLock, err := lockServerFile(lockPrefix + "tun-" + wgIfaceName)
-	if err != nil {
-		log.Fatalf("[CONFIG] интерфейс %s занят или недоступен: %v", wgIfaceName, err)
-	}
-	defer ifaceLock.Close()
-	if managedWGSubnet.IsValid() {
-		subnetLock, err := lockServerFile(lockPrefix + "subnet-" + managedWGSubnet.Masked().Addr().String())
+	if !*nativeOnly {
+		ifaceLock, err := lockServerFile(lockPrefix + "tun-" + wgIfaceName)
 		if err != nil {
-			log.Fatalf("[CONFIG] подсеть %s занята или недоступна: %v", managedWGSubnet.Masked(), err)
+			log.Fatalf("[CONFIG] интерфейс %s занят или недоступен: %v", wgIfaceName, err)
 		}
-		defer subnetLock.Close()
+		defer ifaceLock.Close()
+		if managedWGSubnet.IsValid() {
+			subnetLock, err := lockServerFile(lockPrefix + "subnet-" + managedWGSubnet.Masked().Addr().String())
+			if err != nil {
+				log.Fatalf("[CONFIG] подсеть %s занята или недоступна: %v", managedWGSubnet.Masked(), err)
+			}
+			defer subnetLock.Close()
+		}
 	}
 	if *listenRaw != "" || *nativeOnly {
 		rawLock, err := lockServerFile(lockPrefix + "tun-" + rawIfaceName)
