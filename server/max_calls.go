@@ -112,14 +112,29 @@ func (p *accountBindingProvider) postProviderForm(ctx context.Context, endpoint,
 		json.Unmarshal(raw, &out) != nil || len(out) == 0 {
 		return nil, fmt.Errorf("Calls %s: invalid response", method)
 	}
-	if method == "vchat.getConversationParams" && (string(out["error_code"]) == "951" || string(out["error_code"]) == `"951"`) {
+	// Calls reports errors either flat or nested: {"error":{"error_code":951,"error_msg":"Call not found"}}.
+	var refusal struct {
+		Code    json.RawMessage `json:"error_code"`
+		Message string          `json:"error_msg"`
+	}
+	json.Unmarshal(out["error"], &refusal)
+	if len(refusal.Code) == 0 {
+		json.Unmarshal(out["error_code"], &refusal.Code)
+		json.Unmarshal(out["error_msg"], &refusal.Message)
+	}
+	code := strings.Trim(string(refusal.Code), `"`)
+	// VK answers 951; MAX answers 300 "not.found.conversation" once the call has ended.
+	if method == "vchat.getConversationParams" && (code == "951" || code == "300" && strings.Contains(refusal.Message, "not.found")) {
 		return nil, errCallsGone
 	}
 	for _, field := range []string{"error", "error_code", "error_msg"} {
 		switch string(out[field]) {
 		case "", "null", "false", "0", `"0"`, `""`:
 		default:
-			return nil, fmt.Errorf("Calls %s: provider refused operation", method)
+			if len(refusal.Message) > 120 {
+				refusal.Message = refusal.Message[:120]
+			}
+			return nil, fmt.Errorf("Calls %s: provider refused operation (%s %s)", method, code, refusal.Message)
 		}
 	}
 	return out, nil
