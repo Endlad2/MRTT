@@ -91,11 +91,8 @@ internal fun DeploymentStatusButton() {
     if (show) MrttDialog(onDismissRequest = close, title = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Установка MRTT", Modifier.weight(1f))
-            IconButton(onClick = {
-                if (running && !stopping) DeploymentQueue.stop()
-                close()
-            }) {
-                Icon(Icons.Filled.Close, if (running && !stopping) "Остановить установку и закрыть" else "Закрыть окно установки")
+            IconButton(onClick = close) {
+                Icon(Icons.Filled.Close, "Закрыть окно установки")
             }
         }
     }, text = {
