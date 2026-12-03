@@ -1,6 +1,7 @@
 package com.wdtt.client.ui
 
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -8,6 +9,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,6 +61,7 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
     onSaved: suspend (String) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     val background = MaterialTheme.colorScheme.background.toArgb()
+    val pageScheme = if (MaterialTheme.colorScheme.background.luminance() < .5f) "dark" else "light"
     var account by remember { mutableStateOf(existingId ?: "max-owner") }
     var opened by remember { mutableStateOf(server == null) }
     var busy by remember { mutableStateOf(false) }
@@ -71,6 +75,15 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
     var pageReady by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val currentOnSaved by rememberUpdatedState(onSaved)
+    DisposableEffect(view, owner) {
+        val browser = view
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) browser?.onResume()
+            if (event == Lifecycle.Event.ON_STOP) browser?.onPause()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(view, retry, pageReady, loadError) {
         if (view == null || pageReady || loadError != null) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -144,10 +157,12 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                         color = if (failure || loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         AndroidView(factory = { ctx ->
-                            WebView(ctx).apply {
+                            val browser = WebView(ctx).apply {
                                 setBackgroundColor(background)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
                                 settings.useWideViewPort = true
                                 settings.loadWithOverviewMode = true
                                 settings.allowFileAccess = false
@@ -167,6 +182,12 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                                         pageReady = false
                                     }
 
+                                    override fun onPageFinished(v: WebView, url: String) {
+                                        if (Uri.parse(url).host == "web.max.ru") {
+                                            v.evaluateJavascript("document.documentElement.style.colorScheme = '$pageScheme'", null)
+                                        }
+                                    }
+
                                     override fun onReceivedError(v: WebView, r: WebResourceRequest, error: WebResourceError) {
                                         if (r.isForMainFrame || !pageReady && isMAXScript(r.url)) {
                                             loadError = "Не удалось загрузить MAX. Проверьте подключение к интернету."
@@ -179,10 +200,25 @@ internal fun MaxOwnerDialog(server: ManagedServer? = null, existingId: String? =
                                         }
                                     }
                                 }
-                                view = this
-                                loadUrl(MAX_WEB)
                             }
-                        }, modifier = Modifier.fillMaxSize(), onReset = null, onRelease = { it.stopLoading(); it.destroy(); view = null })
+                            FrameLayout(ctx).apply {
+                                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                                addView(browser, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                                view = browser
+                                post {
+                                    if (view === browser) {
+                                        browser.requestFocus()
+                                        browser.loadUrl(MAX_WEB)
+                                    }
+                                }
+                            }
+                        }, modifier = Modifier.fillMaxSize(), onReset = null, onRelease = { container ->
+                            val browser = container.getChildAt(0) as WebView
+                            view = null
+                            browser.stopLoading()
+                            container.removeView(browser)
+                            browser.destroy()
+                        })
                         if ((!pageReady && loadError == null && !failure) || busy) CircularProgressIndicator()
                     }
                     if (failure || loadError != null) TextButton(onClick = {
@@ -267,7 +303,8 @@ internal fun providerImportCommand(id: String): String = """
 
 private val readMAXSession = """
     (() => {
-        const ready = document.readyState !== 'loading' && !!document.body?.innerText.trim();
+        const app = document.getElementById('app') || document.body;
+        const ready = !!app && !!app.querySelector('button, input, [role="button"]') && app.innerText.trim().length > 20;
         if (location.origin !== '$MAX_WEB' || !ready) return {ready};
         const parse = value => { try { return JSON.parse(value); } catch { return value; } };
         const auth = parse(localStorage.getItem('__oneme_auth'));

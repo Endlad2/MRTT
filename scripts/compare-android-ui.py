@@ -55,6 +55,34 @@ def tap(*labels):
     tap_node(find(*labels))
 
 
+def workers_node():
+    adb("shell", "input", "swipe", "80", "1400", "80", "800", "300")
+    for _ in range(3):
+        slider = next((node for node in nodes() if node.get("class") == "android.widget.SeekBar"), None)
+        if slider is not None:
+            return slider
+        adb("shell", "input", "swipe", "80", "1400", "80", "800", "300")
+    raise AssertionError("Workers slider is missing")
+
+
+def set_worker_endpoint(maximum):
+    left, top, right, bottom = bounds(workers_node())
+    x = right - 2 if maximum else left + 2
+    adb("shell", "input", "tap", str(x), str((top + bottom) // 2))
+
+
+def select_transport(label):
+    adb("shell", "input", "swipe", "80", "450", "80", "1500", "300")
+    tap(label)
+
+
+def capture_max_login(version):
+    tap("Привязать MAX")
+    find("Войдите в MAX по QR-коду", "Войти по номеру телефона", "Войти по QR-коду", "С каким номером телефона хотите войти?")
+    capture(version, "max-login")
+    tap("Закрыть")
+
+
 def capture(version, name):
     nodes()
     (output / f"{version}-{name}.xml").write_bytes(adb("exec-out", "cat", "/sdcard/mrtt-ui.xml"))
@@ -110,17 +138,23 @@ def exercise(version, apk, package):
         tap("MAX")
         find("Привязать MAX")
         tap("VK")
-        find("Мой аккаунт VK")
-        find("Войти в VK")
-        server_binding = find("Серверная привязка")
-        assert server_binding.get("enabled") == "false", "Server binding must be disabled without a profile"
-        find("Свой аккаунт")
+        find("Привязать VK")
+        tap("Серверная привязка")
+        assert not any("Сначала выберите профиль" in node.get("text", "") for node in nodes())
+        find("Привязать VK")
         capture(version, "binding-no-profile")
-        tap("MAX")
-        tap("Привязать MAX")
-        find("Войдите в MAX по QR-коду", "Войти по номеру телефона", "Войти по QR-коду", "С каким номером телефона хотите войти?")
-        capture(version, "max-login")
-        tap("Закрыть")
+        select_transport("MAX")
+        set_worker_endpoint(maximum=True)
+        find("100")
+        select_transport("VK")
+        workers_node()
+        find("90")
+        set_worker_endpoint(maximum=False)
+        find("1")
+        select_transport("MAX")
+        set_worker_endpoint(maximum=True)
+        find("100")
+        select_transport("MAX")
 
     tabs = [find(tab) for tab in ("Профили", "Серверы", "Транспорт", "Логи")]
     adb("shell", "dumpsys", "gfxinfo", package, "reset")
@@ -141,6 +175,10 @@ def exercise(version, apk, package):
             adb("shell", "input", "swipe", start, y, end, y, "400")
             adb("shell", "input", "swipe", end, y, start, y, "400")
         (output / f"{version}-slider-frames.txt").write_bytes(adb("shell", "dumpsys", "gfxinfo", package))
+    select_transport("MAX")
+    if version == "v1.0":
+        tap("Всё равно продолжить")
+    capture_max_login(version)
     adb("shell", "am", "force-stop", package)
 
 
@@ -169,7 +207,7 @@ for version in ("v1.0", "dev"):
         if frame_file.exists():
             metrics = re.findall(r"^(?:Total frames rendered|Janky frames|95th percentile):.*$", frame_file.read_text(), re.M)
             report.append(f"{version} {metric}: {'; '.join(metrics)}")
-for screen in ("home", "settings", "logs", "routing", "profiles", "profile-import", "servers", "server-form", "transport"):
+for screen in ("home", "settings", "logs", "routing", "profiles", "profile-import", "servers", "server-form", "transport", "max-login"):
     before = output / f"v1.0-{screen}.png"
     after = output / f"dev-{screen}.png"
     if before.exists() and after.exists():

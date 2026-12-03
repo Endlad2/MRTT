@@ -621,7 +621,7 @@ fun ExceptionsTab() {
     }
 
     if (showClearConfirm) {
-        AlertDialog(
+        MrttDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("Очистить сайты?") },
             text = { Text("Будут удалены все ${bypassRules.size} правил.") },
@@ -641,7 +641,7 @@ fun ExceptionsTab() {
     }
 
     if (showExportDialog) {
-        AlertDialog(
+        MrttDialog(
             onDismissRequest = { showExportDialog = false },
             title = { Text("Экспорт") },
             text = {
@@ -695,7 +695,7 @@ fun ExceptionsTab() {
 
     if (showImportDialog) {
         val peek = importPeek
-        AlertDialog(
+        MrttDialog(
             onDismissRequest = {
                 showImportDialog = false
                 pendingImportJson = null

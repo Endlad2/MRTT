@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -251,7 +251,7 @@ private fun ServerOverviewHost(
             )
         }
         if (showDeleteConfirm) {
-            AlertDialog(
+            MrttDialog(
                 onDismissRequest = { showDeleteConfirm = false },
                 title = { Text("Удалить сервер?") },
                 text = { Text("Из приложения будут удалены только данные подключения. Сервер и созданные на нём доступы останутся без изменений.") },
@@ -288,6 +288,10 @@ private fun ServerOverviewScreen(
     onCascade: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val deployments by DeploymentQueue.entries.collectAsStateWithLifecycle()
+    val activeDeployment by DeploymentQueue.activeId.collectAsStateWithLifecycle()
+    val deployment = deployments.firstOrNull { it.id == server.id }
+    val deployOutcome = deployment?.outcome
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -310,13 +314,16 @@ private fun ServerOverviewScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    server.ip,
+                    server.name.ifBlank { server.ip },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (server.name.isNotBlank() && server.name != server.ip) {
+                    Text(server.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Box {
                 IconButton(onClick = { onShowActions(true) }) {
@@ -393,52 +400,26 @@ private fun ServerOverviewScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                AppSectionCard(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                    shape = RoundedCornerShape(24.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Icon(
-                                Icons.Filled.Dns,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(10.dp).size(22.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(server.ip, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "SSH ${server.sshPort}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+            if (deployment != null && deployOutcome != DeployOutcome.Success) item {
+                AppSectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (deployOutcome == null) {
+                        Text("Ожидает установки", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        val title = if (deployOutcome is DeployOutcome.Failed) "Установка не удалась" else "Установка MRTT"
+                        MultiDeployStatusRow(title, deployOutcome, showLiveProgress = activeDeployment == server.id)
                     }
-                    if (server.manualPortsEnabled) {
-                        Text(
-                            "UDP ${server.dtlsPort}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (deployOutcome is DeployOutcome.Failed) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onInstall, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Ещё раз") }
+                            OutlinedButton(onClick = onOpenDeploy, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Изменить доступ") }
+                        }
+                    } else {
+                        Text("Подробности во вкладке «Логи»", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            item {
-                Text(
-                    "Действия",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                )
-            }
+            if (deployment != null && (deployOutcome == null || deployOutcome == DeployOutcome.InProgress)) return@LazyColumn
             item {
                 ServerActionCard(
                     icon = Icons.Filled.People,
@@ -549,7 +530,7 @@ private fun ServerListScreen(
                 OutlinedButton(
                     onClick = { multiSelectMode = true },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CircleShape,
                 ) {
                     Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
@@ -618,7 +599,7 @@ private fun ServerListScreen(
                     Button(
                         onClick = { showMultiDeployConfirm = true },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(48.dp),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
                     ) {
                         Text("Установить на выбранные (${selectedForDeploy.size})", fontWeight = FontWeight.SemiBold)

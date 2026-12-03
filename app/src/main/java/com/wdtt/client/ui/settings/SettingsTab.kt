@@ -151,7 +151,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
         }
         if (provider == "vk" && !serverSelected) {
             AppSectionCard(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Мой аккаунт VK", style = MaterialTheme.typography.titleMedium)
+                Text("VK", style = MaterialTheme.typography.titleMedium)
                 if (vkSignedIn) Text(vkId?.let { "ID: $it" } ?: "Аккаунт привязан",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(enabled = enabled && !loginBusy, modifier = Modifier.fillMaxWidth(), shape = CircleShape, onClick = {
@@ -170,7 +170,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                         catch (_: Exception) { message = "Не удалось завершить вход в VK." }
                         finally { loginBusy = false }
                     }
-                }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти из VK" else "Войти в VK") }
+                }) { Text(if (loginBusy) "Вход…" else if (vkSignedIn) "Выйти из VK" else "Привязать VK") }
             }
         }
 
@@ -188,7 +188,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
             }
 
             TransportNetworkOptions(store, enabled)
-            key(profileId) {
+            key(profileId, provider, serverSelected) {
                 val limit = binding?.workers ?: if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS
                 WorkerControls(workers, limit, enabled) { target ->
                     val id = profileId
@@ -212,8 +212,8 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit: (Int) -> Unit) {
-    var power by remember(workers, limit) { mutableFloatStateOf(workers.coerceIn(1, limit).toFloat()) }
-    val rounded by remember { derivedStateOf { power.roundToInt() } }
+    val position = remember(workers, limit) { mutableFloatStateOf(workers.coerceIn(1, limit).toFloat()) }
+    val rounded = position.floatValue.roundToInt()
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("Воркеры", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
         Text(rounded.toString(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -221,9 +221,12 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
     val colors = MaterialTheme.colorScheme
     val fill = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
     Slider(
-        value = power,
-        onValueChange = { power = it },
-        onValueChangeFinished = { if (rounded != workers) onCommit(rounded) },
+        value = position.floatValue,
+        onValueChange = { position.floatValue = it },
+        onValueChangeFinished = {
+            val selected = position.floatValue.roundToInt()
+            if (selected != workers) onCommit(selected)
+        },
         valueRange = 1f..maxOf(2, limit).toFloat(),
         enabled = enabled && limit > 1,
         modifier = Modifier.fillMaxWidth(),
@@ -317,7 +320,7 @@ private fun SocksOptions(store: SettingsStore, enabled: Boolean) {
         var newPort by remember(port) { mutableStateOf(port.toString()) }
         var user by remember(username) { mutableStateOf(username) }
         var secret by remember(password) { mutableStateOf(password) }
-        AlertDialog(onDismissRequest = { edit = false }, title = { Text("SOCKS5") }, text = {
+        MrttDialog(onDismissRequest = { edit = false }, title = { Text("SOCKS5") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsField(newPort, { newPort = it.filter(Char::isDigit).take(5) }, "Локальный порт")
                 if (auth) {
@@ -366,7 +369,7 @@ private fun TransportNetworkOptions(store: SettingsStore, enabled: Boolean) {
             var input by remember(kind) { mutableStateOf(if (kind == "custom") custom else doh) }
             val valid = if (kind == "custom") SettingsStore.normalizeGoDnsServers(input).isNotBlank()
                 else runCatching { java.net.URI(input.trim()).let { it.scheme == "https" && it.host != null && it.userInfo == null } }.getOrDefault(false)
-            AlertDialog(onDismissRequest = { dnsEditor = null }, title = { Text("Адрес DNS") },
+            MrttDialog(onDismissRequest = { dnsEditor = null }, title = { Text("Адрес DNS") },
                 text = { SettingsField(input, { input = it }, if (kind == "custom") "IP-адрес" else "HTTPS URL") },
                 confirmButton = { TextButton(enabled = valid, onClick = {
                     scope.launch { store.saveGoDns(kind, custom = input.trim().takeIf { kind == "custom" },

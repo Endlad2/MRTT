@@ -98,7 +98,7 @@ internal fun ShareProviderDialog(server: ManagedServer, onClose: () -> Unit) {
         } finally { busy = false }
     }
 
-    AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text("Раздать доступ MRTT") }, text = {
+    MrttDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text("Раздать доступ MRTT") }, text = {
         Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Выберите по одному аккаунту VK и MAX. Ссылка не содержит сессий.")
             accounts.forEach { (id, provider) ->
