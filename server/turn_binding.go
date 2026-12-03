@@ -124,8 +124,16 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 			if grant.Provider == "max" {
 				stage := "turn"
 				switch {
+				case errors.Is(err, errMAXSocket):
+					stage = "socket"
+				case errors.Is(err, errMAXInit):
+					stage = "init"
+				case errors.Is(err, errMAXSession):
+					stage = "login"
+				case errors.Is(err, errMAXCallToken):
+					stage = "call-token"
 				case errors.Is(err, errMAXAuthorize):
-					stage = "authorization"
+					stage = "calls-login"
 				case errors.Is(err, errMAXStartCall):
 					stage = "call"
 				case errors.Is(err, errCallsGone):

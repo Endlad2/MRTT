@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -29,6 +30,10 @@ const (
 )
 
 var errMAXLogin = errors.New("MAX: session refused; reconnect the account")
+var errMAXSocket = errors.New("MAX websocket unavailable")
+var errMAXInit = errors.New("MAX INIT failed")
+var errMAXSession = errors.New("MAX LOGIN failed")
+var errMAXCallToken = errors.New("MAX call token missing")
 
 type maxAuthTransport struct {
 	webURL  string
@@ -64,14 +69,17 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 			HTTPClient: t.http,
 			HTTPHeader: http.Header{"Origin": []string{maxWebOrigin}},
 		}
-		dialContext, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if agent := account.UserAgent["headerUserAgent"]; agent != "" && len(agent) <= 512 && !strings.ContainsAny(agent, "\r\n") {
+			options.HTTPHeader.Set("User-Agent", agent)
+		}
+		dialContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		conn, _, err := websocket.Dial(dialContext, t.webURL, options)
 		cancel()
 		if err != nil && t.webURL == maxWebSocket {
 			conn, _, err = websocket.Dial(ctx, maxWebMirror, options)
 		}
 		if err != nil {
-			return "", fmt.Errorf("MAX: open web session: %w", err)
+			return "", fmt.Errorf("%w: %w", errMAXSocket, err)
 		}
 		defer conn.CloseNow()
 		conn.SetReadLimit(maxDecoded)
@@ -101,7 +109,7 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 	case "app":
 		conn, err := t.dialApp(ctx)
 		if err != nil {
-			return "", fmt.Errorf("MAX: open application session: %w", err)
+			return "", fmt.Errorf("%w: %w", errMAXSocket, err)
 		}
 		defer conn.Close()
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -118,11 +126,11 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 		return "", errors.New("MAX: unknown account transport")
 	}
 	if _, err := exchange(6, hello); err != nil {
-		return "", fmt.Errorf("MAX INIT: %w", err)
+		return "", fmt.Errorf("%w: %w", errMAXInit, err)
 	}
 	response, err := exchange(19, login)
 	if err != nil {
-		return "", fmt.Errorf("MAX LOGIN: %w", err)
+		return "", fmt.Errorf("%w: %w", errMAXSession, err)
 	}
 	tokenAttrs, _ := response["tokenAttrs"].(map[string]any)
 	attrs, _ := tokenAttrs["LOGIN"].(map[string]any)
@@ -137,16 +145,16 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 	}
 	if account.Transport == "app" {
 		if _, err := exchange(8, map[string]any{}); err != nil {
-			return "", fmt.Errorf("MAX LOGIN2: %w", err)
+			return "", fmt.Errorf("%w: %w", errMAXSession, err)
 		}
 	}
 	response, err = exchange(158, map[string]any{})
 	if err != nil {
-		return "", fmt.Errorf("MAX call authorization: %w", err)
+		return "", fmt.Errorf("%w: %w", errMAXCallToken, err)
 	}
 	token, _ := response["token"].(string)
 	if len(token) == 0 || len(token) > 8192 || token == account.Token || token == next {
-		return "", errors.New("MAX: separate call authorization missing")
+		return "", errMAXCallToken
 	}
 	return token, nil
 }

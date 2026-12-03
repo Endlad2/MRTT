@@ -101,6 +101,16 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	case http.StatusBadGateway:
 		if b.provider == "max" {
 			switch resp.Header.Get("MRTT-MAX-Stage") {
+			case "socket":
+				return "", "", nil, errors.New("MAX: выход с VPS к WebSocket MAX недоступен")
+			case "init":
+				return "", "", nil, errors.New("MAX: не ответил на инициализацию сессии (INIT)")
+			case "login":
+				return "", "", nil, errors.New("MAX: не удалось восстановить сессию (LOGIN)")
+			case "call-token":
+				return "", "", nil, errors.New("MAX: не выдал токен звонка (158)")
+			case "calls-login":
+				return "", "", nil, errors.New("MAX: токен звонка получен, но вход в Calls не удался")
 			case "authorization":
 				return "", "", nil, errors.New("MAX: сервер не смог авторизовать сессию звонков")
 			case "call":

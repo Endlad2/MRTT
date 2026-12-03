@@ -88,6 +88,13 @@ func (p *accountBindingProvider) postProviderForm(ctx context.Context, endpoint,
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Origin", origin)
+	if origin == maxWebOrigin {
+		request.Header.Set("Accept", "*/*")
+		request.Header.Set("Referer", maxWebOrigin+"/")
+		request.Header.Set("Sec-Fetch-Mode", "cors")
+		request.Header.Set("Sec-Fetch-Dest", "empty")
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+	}
 	response, err := p.http.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("Calls %s: request failed", method)

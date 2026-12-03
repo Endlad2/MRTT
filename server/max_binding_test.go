@@ -53,7 +53,7 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 	for _, id := range []string{"assigned", "other"} {
 		account := maxAccount{
 			Transport: "web", Token: "token-" + id, DeviceID: "device-" + id,
-			UserAgent: map[string]string{"deviceType": "WEB"}, ConversationID: conversation,
+			UserAgent: map[string]string{"deviceType": "WEB", "headerUserAgent": "MRTT test user agent"}, ConversationID: conversation,
 		}
 		body, _ := json.Marshal(account)
 		if err := store.importAccount(id, bytes.NewReader(body)); err != nil {
@@ -63,6 +63,9 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 
 	fakeMAX := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/websocket" {
+			if r.UserAgent() != "MRTT test user agent" {
+				t.Error("WebSocket must use the agent from the stored account metadata")
+			}
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{"web.max.ru"}})
 			if err != nil {
 				t.Error(err)
@@ -104,6 +107,9 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 		if err := r.ParseForm(); err != nil {
 			t.Error(err)
 			return
+		}
+		if r.Referer() != maxWebOrigin+"/" || r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+			t.Error("Calls request is missing MAX web origin metadata")
 		}
 		switch r.Form.Get("method") {
 		case "auth.anonymLogin":
