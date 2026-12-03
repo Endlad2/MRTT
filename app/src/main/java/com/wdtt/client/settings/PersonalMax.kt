@@ -40,14 +40,18 @@ internal class PersonalMax(context: Context) {
             val device = account.getString("device_id")
             val data = JSONObject().put("auth_token", authorization).put("client_type", "SDK_JS")
                 .put("client_version", "1.1").put("device_id", device).put("version", 3)
-            val key = calls("auth.anonymLogin", "session_data" to data.toString()).getString("session_key")
+            val key = retry { calls("auth.anonymLogin", "session_data" to data.toString()) }.getString("session_key")
             var conversation = account.optString("conversation_id")
-            suspend fun createCall(): String {
+            fun createCall(): String {
                 val id = UUID.randomUUID().toString()
                 val payload = JSONObject().put("chat_id", account.getString("group_id")).put("is_video", false)
-                val started = calls("vchat.startConversation", "session_key" to key, "conversationId" to id,
-                    "isVideo" to "false", "protocolVersion" to "5", "payload" to payload.toString())
-                return started.optString("id").ifBlank { started.optString("conversationId", id) }.ifBlank { id }
+                // MAX часто отвечает на startConversation ошибкой (1114), но TURN по своему id выдаёт.
+                val started = runCatching {
+                    calls("vchat.startConversation", "session_key" to key, "conversationId" to id,
+                        "isVideo" to "false", "protocolVersion" to "5", "payload" to payload.toString())
+                }.getOrNull() ?: return id
+                return started.optString("id").takeIf { it.length == 36 }
+                    ?: started.optString("conversationId").takeIf { it.length == 36 } ?: id
             }
             if (conversation.isBlank()) conversation = createCall()
             val response = try {
@@ -137,6 +141,11 @@ internal class PersonalMax(context: Context) {
             }
             json
         }
+    }
+
+    private fun <T> retry(block: () -> T): T {
+        repeat(2) { attempt -> runCatching(block).onSuccess { return it }; Thread.sleep(250L * (attempt + 1)) }
+        return block()
     }
 
     private class CallGone : Exception()

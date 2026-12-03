@@ -26,7 +26,14 @@ func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGra
 	})
 	// This is the provider's Calls exchange name. It always receives the
 	// separate authorization above from an authenticated account session.
-	login, err := p.postCalls(ctx, "auth.anonymLogin", url.Values{"session_data": {string(sessionData)}})
+	var login map[string]json.RawMessage
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if login, err = p.postCalls(ctx, "auth.anonymLogin", url.Values{"session_data": {string(sessionData)}}); err == nil {
+			break
+		}
+		time.Sleep(time.Duration(250*(attempt+1)) * time.Millisecond)
+	}
 	if err != nil {
 		return lease, fmt.Errorf("%w: %w", errMAXAuthorize, err)
 	}
@@ -37,13 +44,11 @@ func (p *accountBindingProvider) callLease(ctx context.Context, grant bindingGra
 	if account.ConversationID == "" {
 		id := newCallID()
 		payload, _ := json.Marshal(map[string]any{"chat_id": account.GroupID, "is_video": false})
-		started, err := p.postCalls(ctx, "vchat.startConversation", url.Values{
+		started, _ := p.postCalls(ctx, "vchat.startConversation", url.Values{
 			"session_key": {sessionKey}, "conversationId": {id},
 			"isVideo": {"false"}, "protocolVersion": {"5"}, "payload": {string(payload)},
 		})
-		if err != nil {
-			return lease, fmt.Errorf("%w: %w", errMAXStartCall, err)
-		}
+		// MAX often refuses startConversation (1114) yet serves TURN for the local id.
 		for _, field := range []string{"id", "conversationId"} {
 			var returned string
 			if json.Unmarshal(started[field], &returned) == nil && maxConversationID.MatchString(returned) {

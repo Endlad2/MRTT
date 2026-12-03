@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,11 +24,12 @@ import (
 const (
 	maxWebOrigin  = "https://web.max.ru"
 	maxWebSocket  = "wss://api.oneme.ru/websocket"
-	maxWebMirror  = "wss://ws-api.oneme.ru/websocket"
 	maxAppAddress = "api.oneme.ru:443"
 	maxFrameLimit = 4 << 20
 	maxDecoded    = 8 << 20
 )
+
+var maxWebMirrors = []string{"wss://ws-api.oneme.ru/websocket", "wss://ws-api.max.ru/websocket"}
 
 var errMAXLogin = errors.New("MAX: session refused; reconnect the account")
 var errMAXSocket = errors.New("MAX websocket unavailable")
@@ -72,11 +74,19 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 		if agent := account.UserAgent["headerUserAgent"]; agent != "" && len(agent) <= 512 && !strings.ContainsAny(agent, "\r\n") {
 			options.HTTPHeader.Set("User-Agent", agent)
 		}
-		dialContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-		conn, _, err := websocket.Dial(dialContext, t.webURL, options)
-		cancel()
-		if err != nil && t.webURL == maxWebSocket {
-			conn, _, err = websocket.Dial(ctx, maxWebMirror, options)
+		urls := []string{t.webURL}
+		if t.webURL == maxWebSocket {
+			urls = append(urls, maxWebMirrors...)
+		}
+		var conn *websocket.Conn
+		var err error
+		for _, address := range urls {
+			dialContext, cancel := context.WithTimeout(ctx, 6*time.Second)
+			conn, _, err = websocket.Dial(dialContext, address, options)
+			cancel()
+			if err == nil {
+				break
+			}
 		}
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errMAXSocket, err)
@@ -90,18 +100,34 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 			if err != nil {
 				return nil, err
 			}
-			for i := 0; i < 32; i++ {
-				var response maxWSMessage
-				if err := wsjson.Read(ctx, conn, &response); err != nil {
+			for i := 0; i < 64; i++ {
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
 					return nil, err
 				}
-				if response.Seq == seq && response.Opcode == op {
-					switch response.Command {
-					case 1:
-						return response.Payload, nil
-					case 3:
-						return nil, errMAXLogin
+				// Pushes and frames of other shapes are skipped, not fatal; answers match by opcode.
+				var response struct {
+					Command int64           `json:"cmd"`
+					Opcode  int64           `json:"opcode"`
+					Payload json.RawMessage `json:"payload"`
+				}
+				if json.Unmarshal(raw, &response) != nil || response.Opcode != int64(op) {
+					continue
+				}
+				switch response.Command {
+				case 1:
+					payload := map[string]any{}
+					_ = json.Unmarshal(response.Payload, &payload)
+					return payload, nil
+				case 3:
+					var refusal struct {
+						Error string `json:"error"`
 					}
+					_ = json.Unmarshal(response.Payload, &refusal)
+					if op == 6 || (refusal.Error != "" && !strings.HasPrefix(refusal.Error, "login.")) {
+						return nil, fmt.Errorf("MAX refused opcode %d: %s", op, refusal.Error)
+					}
+					return nil, errMAXLogin
 				}
 			}
 			return nil, errors.New("MAX: expected web response did not arrive")

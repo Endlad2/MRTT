@@ -1938,7 +1938,7 @@ object TunnelManager {
         }
         updateLog("vk_auth_refresh", "[VK Auth] Обновление TURN для ${hash.take(8)}…", 5, false)
         try {
-            val result = if (hash == PersonalMax.TURN_KEY) Result.success(PersonalMax(ctx).credentials())
+            val result = if (hash.startsWith(PersonalMax.TURN_KEY)) runCatching { PersonalMax(ctx).credentials() }
                 else VkAuthWebViewManager.authenticate(ctx, hash)
             val creds = result.getOrElse {
                 writeTurnCredsError()

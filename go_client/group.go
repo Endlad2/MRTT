@@ -6,6 +6,7 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,6 +112,10 @@ func WorkerGroup(
 	}
 
 	hash := tp.Hashes[hashIndex%len(tp.Hashes)]
+	if hash == "personal-max" && groupID > 1 {
+		// MAX выдаёт TURN на сессию звонка: каждой группе свой набор, иначе упрёмся в квоту одного набора.
+		hash += "#" + strconv.Itoa(groupID)
+	}
 	shortHash := hash
 	if len(shortHash) > 8 {
 		shortHash = shortHash[:8]
