@@ -317,6 +317,9 @@ object BypassRoutes {
             allowed.joinToString(", ")
         }
 
+    /** Правило-адрес (IP, подсеть, маска со звёздочкой), а не домен: для счётчиков на экране «Маршрут». */
+    fun isAddressRule(rule: String): Boolean = parseRule(rule.trim()) != null
+
     private fun parseRule(rule: String): List<Ipv4Cidr>? {
         parseCidr(rule)?.let { return listOf(it) }
         parseIpWildcard(rule)?.let { return listOf(it) }

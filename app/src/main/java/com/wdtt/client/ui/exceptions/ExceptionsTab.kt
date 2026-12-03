@@ -2,6 +2,14 @@ package com.wdtt.client.ui
 
 import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Language
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -68,7 +76,7 @@ object AppCache {
     var cachedList: List<AppItem>? = null
 }
 
-private enum class ExceptionsPane { Routes, Apps }
+private enum class ExceptionsPane { Overview, Routes, Apps }
 
 private val BypassCardShape = RoundedCornerShape(24.dp)
 private val BypassControlShape = RoundedCornerShape(14.dp)
@@ -81,7 +89,8 @@ fun ExceptionsTab() {
     val settingsStore = remember { SettingsStore(context) }
     val colors = MaterialTheme.colorScheme
 
-    var pane by rememberSaveable { mutableStateOf(ExceptionsPane.Routes) }
+    var pane by rememberSaveable { mutableStateOf(ExceptionsPane.Overview) }
+    BackHandler(enabled = pane != ExceptionsPane.Overview) { pane = ExceptionsPane.Overview }
 
     val savedExcluded by settingsStore.excludedApps.collectAsStateWithLifecycle(initialValue = "")
     val selectedPackages = remember(savedExcluded) {
@@ -288,7 +297,19 @@ fun ExceptionsTab() {
         )
     }
 
-    Column(
+    if (pane == ExceptionsPane.Overview) {
+        RoutingOverview(
+            listName = if (isWhitelist) "Белый список" else "Чёрный список",
+            apps = selectedPackages.size,
+            domains = bypassRules.count { !BypassRoutes.isAddressRule(it) },
+            addresses = bypassRules.count { BypassRoutes.isAddressRule(it) },
+            busy = shareBusy || bypassBusy,
+            onApps = { pane = ExceptionsPane.Apps },
+            onRoutes = { pane = ExceptionsPane.Routes },
+            onExport = { showExportDialog = true },
+            onImport = { importLauncher.launch("*/*") },
+        )
+    } else Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp)
@@ -299,8 +320,11 @@ fun ExceptionsTab() {
                 .padding(top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = { pane = ExceptionsPane.Overview }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад к маршрутам")
+            }
             Text(
-                "Обход",
+                if (pane == ExceptionsPane.Apps) "Приложения" else "Домены и адреса",
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.2).sp
@@ -341,49 +365,6 @@ fun ExceptionsTab() {
             )
         }
 
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 14.dp)
-        ) {
-            SegmentedButton(
-                selected = pane == ExceptionsPane.Routes,
-                onClick = { pane = ExceptionsPane.Routes },
-                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = colors.secondaryContainer,
-                    activeContentColor = colors.onSecondaryContainer,
-                    inactiveContainerColor = Color.Transparent,
-                    inactiveContentColor = colors.onSurfaceVariant
-                ),
-                border = SegmentedButtonDefaults.borderStroke(colors.outlineVariant.copy(alpha = 0.7f))
-            ) {
-                Text(
-                    "Сайты  ${bypassRules.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            SegmentedButton(
-                selected = pane == ExceptionsPane.Apps,
-                onClick = { pane = ExceptionsPane.Apps },
-                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = colors.secondaryContainer,
-                    activeContentColor = colors.onSecondaryContainer,
-                    inactiveContainerColor = Color.Transparent,
-                    inactiveContentColor = colors.onSurfaceVariant
-                ),
-                border = SegmentedButtonDefaults.borderStroke(colors.outlineVariant.copy(alpha = 0.7f))
-            ) {
-                Text(
-                    "Приложения  ${selectedPackages.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
         Surface(
             modifier = Modifier
                 .fillMaxSize()
@@ -395,6 +376,7 @@ fun ExceptionsTab() {
             shadowElevation = 0.dp
         ) {
             when (pane) {
+                ExceptionsPane.Overview -> Unit
                 ExceptionsPane.Routes -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(
@@ -1091,6 +1073,57 @@ fun AppRow(app: AppItem, isSelected: Boolean, onClick: () -> Unit) {
                 onCheckedChange = null,
                 colors = CheckboxDefaults.colors(checkedColor = colors.primary)
             )
+        }
+    }
+}
+
+/** Обзор маршрутизации как в MRTT 1.0: что исключено и куда перейти. */
+@Composable
+private fun RoutingOverview(
+    listName: String,
+    apps: Int,
+    domains: Int,
+    addresses: Int,
+    busy: Boolean,
+    onApps: () -> Unit,
+    onRoutes: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        RoutingCard("Маршрутизация приложений", "$listName: $apps исключено", Icons.Filled.Apps, "Список приложений", onApps)
+        RoutingCard("Маршрутизация доменов", "$listName: $domains доменов исключено", Icons.Filled.Language, "Список доменов", onRoutes)
+        RoutingCard("Маршрутизация адресов", "$listName: $addresses исключено", Icons.Filled.Dns, "Список адресов", onRoutes)
+        AppSectionCard(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Импорт и экспорт правил", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Резервное копирование и перенос настроек", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onImport, enabled = !busy, shape = CircleShape, modifier = Modifier.weight(1f).height(56.dp)) {
+                    Text("Импорт", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(onClick = onExport, enabled = !busy, shape = CircleShape, modifier = Modifier.weight(1f).height(56.dp)) {
+                    Text("Экспорт", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutingCard(title: String, summary: String, icon: androidx.compose.ui.graphics.vector.ImageVector, action: String, onClick: () -> Unit) {
+    AppSectionCard(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OutlinedButton(onClick = onClick, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(action, fontWeight = FontWeight.SemiBold)
         }
     }
 }
