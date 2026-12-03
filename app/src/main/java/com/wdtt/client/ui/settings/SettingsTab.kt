@@ -243,7 +243,7 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
 }
 
 @Composable
-private fun MrttChoice(
+internal fun MrttChoice(
     title: String,
     selected: String,
     options: List<Pair<String, String>>,

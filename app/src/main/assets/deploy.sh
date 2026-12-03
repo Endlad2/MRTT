@@ -656,6 +656,16 @@ do_uninstall() {
 
     ip link show "$WDTT_IFACE" >/dev/null 2>&1 && ip link del "$WDTT_IFACE" 2>/dev/null || true
 
+    # Выходы каскада принадлежат MRTT и уходят вместе с ним.
+    for unit in /etc/systemd/system/mrtt-exit-*.service /etc/systemd/system/mrtt-cascade.service; do
+        [ -e "$unit" ] || continue
+        systemctl disable --now "$(basename "$unit")" 2>/dev/null || true
+        rm -f "$unit"
+    done
+    while ip -4 rule del pref 10600 2>/dev/null; do :; done
+    rm -rf /etc/mrtt-exit /etc/mrtt-cascade
+    systemctl daemon-reload
+
     fw_cleanup_wdtt_rules "$(detect_wan_interface)"
 
     rm -f /usr/local/bin/wdtt-server

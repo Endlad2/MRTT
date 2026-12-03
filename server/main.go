@@ -56,6 +56,7 @@ func main() {
 	providerList := flag.Bool("provider-list", false, "вывести идентификаторы привязанных аккаунтов")
 	providerRemove := flag.String("provider-remove", "", "удалить аккаунт и отозвать его привязки")
 	issueBinding := flag.Bool("issue-turn-binding", false, "выдать ключи MRTT по JSON из stdin")
+	manageExitsFlag := flag.Bool("exits", false, "выходы каскада: JSON-запрос get/set/config на stdin")
 	listBindings := flag.Bool("list-turn-bindings", false, "вывести аккаунты VK/MAX конфигов из JSON {\"passwords\":[...]} на stdin")
 	flag.StringVar(maxAccounts, "max-accounts-dir", "", "совместимость: --provider-accounts-dir")
 	flag.StringVar(maxKeyFile, "max-key-file", "", "совместимость: --provider-key-file")
@@ -77,6 +78,16 @@ func main() {
 				*maxKeyFile = filepath.Join(*configDir, "max.key")
 			}
 		}
+	}
+	if *manageExitsFlag {
+		reply, err := manageExits(filepath.Join(*configDir, "exits.json"), os.Stdin)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(reply); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if *listBindings {
 		listed, err := listConfigBindings(*bindings, os.Stdin)
@@ -469,7 +480,10 @@ func main() {
 			log.Fatalf("[RAW] %v", err)
 		}
 		defer router.file.Close()
-
+		if *instance == "" {
+			// Cascade exits route raw clients by their config; a panel instance routes on its own.
+			go runExitRules(*configDir)
+		}
 	}
 	if *listenRaw != "" && (!*nativeOnly || *listenRaw != *listen) {
 		rawAddr, err := net.ResolveUDPAddr("udp", *listenRaw)

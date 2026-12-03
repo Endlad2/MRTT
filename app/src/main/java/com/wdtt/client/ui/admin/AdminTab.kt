@@ -113,6 +113,8 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
     var passwords by remember { mutableStateOf<List<AdminApiClient.AdminPassword>>(emptyList()) }
     // Какие аккаунты VK/MAX сервер выдаёт каждому конфигу (пароль → провайдер → аккаунт).
     var bindings by remember { mutableStateOf<Map<String, Map<String, String>>>(emptyMap()) }
+    // Выходы каскада сервера и выход каждого конфига.
+    var exitState by remember { mutableStateOf(ExitState()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -155,6 +157,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                     errorMessage = null
                     val list = result.value.map { it.password }
                     bindings = runCatching { list.zip(configBindings(context, server, list)).toMap() }.getOrDefault(bindings)
+                    exitState = runCatching { loadExits(context, server, list) }.getOrDefault(exitState)
                 }
                 is AdminApiClient.Result.Failure -> {
                     errorMessage = result.message
@@ -368,6 +371,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                             AdminPasswordCard(
                                 entry = entry,
                                 accounts = bindings[entry.password].orEmpty(),
+                                exit = exitLabel(exitState, entry.password),
                                 isBusy = busyPassword == entry.password,
                                 onOpenDetails = { detailsEntry = entry },
                                 onEdit = { editEntry = entry },
@@ -418,7 +422,8 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             saving = saving,
             failure = failure,
             onDismiss = { showCreateSheet = false },
-            onSubmit = { label, days, maxDevices, accounts, provider ->
+            exits = exitState.exits,
+            onSubmit = { label, days, maxDevices, accounts, provider, exit ->
                 saving = true
                 failure = ""
                 scope.launch {
@@ -430,6 +435,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                                 val entry = result.value
                                 try {
                                     if (accounts.isNotEmpty()) bindConfigAccounts(context, server, accounts, lifetime, entry.password)
+                                    if (exit.isNotEmpty()) setConfigExit(context, server, entry.password, exit)
                                 } catch (e: Exception) {
                                     withContext(kotlinx.coroutines.NonCancellable) {
                                         AdminApiClient.deletePassword(deployIp, serverPort, deployMainPassword, entry.password)
@@ -458,8 +464,10 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
             saving = saving,
             failure = failure,
             initialAccounts = bindings[entry.password].orEmpty(),
+            exits = exitState.exits,
+            initialExit = exitState.configs[entry.password].orEmpty(),
             onDismiss = { editEntry = null },
-            onSubmit = { label, days, maxDevices, accounts, provider ->
+            onSubmit = { label, days, maxDevices, accounts, provider, exit ->
                 saving = true
                 failure = ""
                 scope.launch {
@@ -482,6 +490,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
                         if (accounts != bindings[entry.password].orEmpty()) {
                             bindConfigAccounts(context, server, accounts, days ?: remaining, entry.password)
                         }
+                        if (exit != exitState.configs[entry.password].orEmpty()) setConfigExit(context, server, entry.password, exit)
                         editEntry = null
                         refresh()
                     }
@@ -543,6 +552,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
 private fun AdminPasswordCard(
     entry: AdminApiClient.AdminPassword,
     accounts: Map<String, String>,
+    exit: String,
     isBusy: Boolean,
     onOpenDetails: () -> Unit,
     onEdit: () -> Unit,
@@ -582,6 +592,10 @@ private fun AdminPasswordCard(
                 Text(
                     if (accounts.isEmpty()) "Без серверной привязки"
                     else accounts.entries.sortedBy { it.key }.joinToString(" · ") { (provider, id) -> "${provider.uppercase()}: $id" },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Выход: $exit",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -665,7 +679,9 @@ private fun PasswordFormSheet(
     failure: String = "",
     onDismiss: () -> Unit,
     initialAccounts: Map<String, String> = emptyMap(),
-    onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String) -> Unit,
+    exits: List<ServerExit> = emptyList(),
+    initialExit: String = "",
+    onSubmit: (label: String, days: Int?, maxDevices: Int, accounts: Map<String, String>, provider: String, exit: String) -> Unit,
 ) {
     val isEdit = existing != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -677,6 +693,7 @@ private fun PasswordFormSheet(
 
     var accounts by remember(initialAccounts) { mutableStateOf(initialAccounts) }
     var provider by remember(initialAccounts) { mutableStateOf(initialAccounts.keys.firstOrNull() ?: "vk") }
+    var exit by remember(initialExit) { mutableStateOf(initialExit) }
     ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -731,6 +748,8 @@ private fun PasswordFormSheet(
 
             if (server != null) {
                 ProviderAccountFields(server, accounts, provider, !saving, { accounts = it }, { provider = it })
+                MrttChoice("Выходной IP", exit, listOf("" to "Как на сервере", EXIT_DIRECT to "Этот сервер") +
+                    exits.map { it.id to it.name }, !saving) { exit = it }
                 if (isEdit && accounts.isNotEmpty()) Text("Для выбранных аккаунтов будет создана новая ссылка.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -743,7 +762,7 @@ private fun PasswordFormSheet(
                         daysInput.toIntOrNull()?.coerceIn(1, 365) ?: 30
                     }
                     val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
-                    onSubmit(label.trim(), days, maxDevices, accounts, provider)
+                    onSubmit(label.trim(), days, maxDevices, accounts, provider, exit)
                 },
                 enabled = !saving && label.isNotBlank() && (isEdit || server == null || accounts.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth(),
@@ -952,4 +971,13 @@ private fun LinkRow(label: String, value: String, onCopy: () -> Unit) {
             }
         }
     }
+}
+
+/** Через что выходит конфиг с учётом приоритета, как это решает сервер. */
+internal fun exitLabel(state: ExitState, password: String): String {
+    val own = state.configs[password].orEmpty()
+    val chosen = if (state.priority == EXIT_PRIORITY_CONFIG) own.ifEmpty { state.defaultExit }
+        else state.defaultExit.ifEmpty { own }
+    val exit = state.exits.firstOrNull { it.id == chosen } ?: return "этот сервер"
+    return "каскад через ${exit.name}"
 }
