@@ -21,6 +21,7 @@ case "$1" in
         else
             echo disabled
         fi
+        if [[ -r $dir/peer ]]; then cat "$dir/peer"; fi
         exit
         ;;
     remove)
@@ -28,13 +29,10 @@ case "$1" in
             systemctl disable --now "$service"
         fi
         if [[ -f $dropin && -x $dir/route ]]; then
-            if grep -Eq 'guard wdtt0([[:space:]]|$)' "$dropin"; then
-                "$dir/route" remove wdtt0 mrttexit0 56010 10560
-            else
-                "$dir/route" remove "${args[@]}"
-            fi
+            old_ingress=$(sed -nE 's#^ExecStartPre=/etc/mrtt-cascade/route guard (wdtt0|wdttraw0|mrttraw0) mrttexit0 56010 10560$#\1#p' "$dropin")
+            "${dir}/route" remove "${old_ingress:-${args[0]}}" "${args[@]:1}"
         fi
-        rm -f -- "$unit" "$dropin" "$dir/password" "$dir/route" "$dir/client" "$dir/up"
+        rm -f -- "$unit" "$dropin" "$dir/password" "$dir/route" "$dir/client" "$dir/up" "$dir/peer"
         if [[ -d $dir ]]; then rmdir -- "$dir"; fi
         systemctl daemon-reload
         exit
@@ -45,8 +43,10 @@ esac
 
 staging=$2
 peer=$3
+device=$4
 [[ $staging =~ ^/etc/\.mrtt-cascade\.[A-Za-z0-9]{8}$ && -d $staging && ! -L $staging ]]
 [[ $peer =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]]
+[[ $device =~ ^mrtt-cascade-[a-f0-9]{32}$ ]]
 systemctl is-active --quiet wdtt
 ip link show mrttraw0 >/dev/null
 command -v iptables >/dev/null
@@ -59,10 +59,19 @@ if [[ ! -f $unit ]]; then
     test -z "$(ip -4 route show table 56010 2>/dev/null || true)"
 fi
 
+if [[ -f $dropin && -x $dir/route ]]; then
+    old_ingress=$(sed -nE 's#^ExecStartPre=/etc/mrtt-cascade/route guard (wdtt0|wdttraw0) mrttexit0 56010 10560$#\1#p' "$dropin")
+    if [[ -n $old_ingress ]]; then
+        systemctl stop "$service"
+        "$dir/route" remove "$old_ingress" "${args[@]:1}"
+    fi
+fi
+
 install -d -m 0700 "$dir"
 for file in client route password; do
     mv -T -- "$staging/$file" "$dir/$file"
 done
+printf '%s\n' "$peer" > "$dir/peer"
 cat > "$dir/up" <<'HOOK'
 #!/bin/sh
 exec /etc/mrtt-cascade/route up mrttraw0 "$1" 56010 10560
@@ -76,7 +85,7 @@ After=network-online.target
 
 [Service]
 ExecStartPre=$dir/route guard ${args[*]}
-ExecStart=$dir/client -peer $peer -device-id mrtt-cascade -cascade-tun mrttexit0 -cascade-hook $dir/up -cascade-password-file $dir/password
+ExecStart=$dir/client -peer $peer -device-id $device -cascade-tun mrttexit0 -cascade-hook $dir/up -cascade-password-file $dir/password
 Restart=on-failure
 RestartSec=5s
 UMask=0077
