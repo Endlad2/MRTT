@@ -25,7 +25,6 @@ import org.json.JSONObject
 import java.util.UUID
 
 private const val accountCommand = "/usr/local/bin/wdtt-server --provider-accounts-dir /etc/wdtt/max-accounts --provider-key-file /etc/wdtt/max.key"
-private const val bindingPort = 56002
 
 @Composable
 internal fun VkOwnerDialog(server: ManagedServer, existingId: String? = null, onClose: () -> Unit) {
@@ -200,6 +199,19 @@ internal suspend fun bindConfigAccounts(context: Context, server: ManagedServer,
         }
     }
 }
+
+/** Какой аккаунт VK/MAX сервер выдаёт каждому конфигу; порядок совпадает с [passwords]. */
+internal suspend fun configBindings(context: Context, server: ManagedServer, passwords: List<String>): List<Map<String, String>> =
+    withContext(Dispatchers.IO) {
+        if (passwords.isEmpty()) return@withContext emptyList()
+        ManagedServerSSH.connect(context, server).use { ssh ->
+            val payload = JSONObject().put("passwords", JSONArray(passwords)).toString().toByteArray()
+            val reply = try {
+                JSONArray(ssh.runRoot("/usr/local/bin/wdtt-server --turn-bindings /etc/wdtt/turn-bindings.json --list-turn-bindings", payload))
+            } finally { payload.fill(0) }
+            List(reply.length()) { i -> reply.getJSONObject(i).let { item -> item.keys().asSequence().associateWith(item::getString) } }
+        }
+    }
 
 internal fun copyAccessLink(context: Context, link: String) {
     val clip = ClipData.newPlainText("MRTT", link)

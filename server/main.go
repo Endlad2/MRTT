@@ -56,6 +56,7 @@ func main() {
 	providerList := flag.Bool("provider-list", false, "вывести идентификаторы привязанных аккаунтов")
 	providerRemove := flag.String("provider-remove", "", "удалить аккаунт и отозвать его привязки")
 	issueBinding := flag.Bool("issue-turn-binding", false, "выдать ключи MRTT по JSON из stdin")
+	listBindings := flag.Bool("list-turn-bindings", false, "вывести аккаунты VK/MAX конфигов из JSON {\"passwords\":[...]} на stdin")
 	flag.StringVar(maxAccounts, "max-accounts-dir", "", "совместимость: --provider-accounts-dir")
 	flag.StringVar(maxKeyFile, "max-key-file", "", "совместимость: --provider-key-file")
 	flag.StringVar(maxImport, "max-import", "", "совместимость: --provider-import")
@@ -76,6 +77,16 @@ func main() {
 				*maxKeyFile = filepath.Join(*configDir, "max.key")
 			}
 		}
+	}
+	if *listBindings {
+		listed, err := listConfigBindings(*bindings, os.Stdin)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(listed); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	var accountProvider *accountBindingProvider
 	if *maxAccounts != "" || *maxKeyFile != "" || *maxImport != "" || *providerList || *providerRemove != "" || *issueBinding {

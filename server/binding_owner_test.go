@@ -66,6 +66,10 @@ func TestIssueProfileWithBothProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry, _ = readBindingRegistry(path)
+	listed, err := listConfigBindings(path, strings.NewReader(`{"passwords":["other","client-password"]}`))
+	if err != nil || len(listed) != 2 || len(listed[0]) != 0 || listed[1]["vk"] != "vk1" || listed[1]["max"] != "max1" {
+		t.Fatalf("config bindings not reported: %v %v", listed, err)
+	}
 	previousDB := db
 	t.Cleanup(func() { db = previousDB })
 	db = &Database{Passwords: map[string]*PasswordEntry{"client-password": {}}}

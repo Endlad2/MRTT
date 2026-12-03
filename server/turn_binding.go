@@ -141,9 +141,9 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 					stage = "call-missing"
 				}
 				w.Header().Set("MRTT-MAX-Stage", stage)
-				// Error text names the refused step only; tokens never enter these errors.
-				fmt.Fprintf(os.Stderr, "MAX binding %s: %v\n", stage, err)
 			}
+			// Error text names the refused step only; tokens never enter these errors.
+			fmt.Fprintf(os.Stderr, "%s binding failed: %v\n", strings.ToUpper(grant.Provider), err)
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}

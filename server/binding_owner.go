@@ -112,6 +112,37 @@ func bindingSecret(provider, password string) [32]byte {
 	return sha256.Sum256([]byte("mrtt-turn-binding\x00" + provider + "\x00" + password))
 }
 
+// listConfigBindings answers, for each config password in the request (same order),
+// which VK/MAX account the server issues TURN from, so the app shows and keeps the choice.
+func listConfigBindings(path string, input io.Reader) ([]map[string]string, error) {
+	var request struct {
+		Passwords []string `json:"passwords"`
+	}
+	if json.NewDecoder(io.LimitReader(input, 1<<20)).Decode(&request) != nil || len(request.Passwords) > 4096 {
+		return nil, errors.New("invalid binding list request")
+	}
+	result := make([]map[string]string, len(request.Passwords))
+	index := make(map[string]int, len(request.Passwords))
+	for i, password := range request.Passwords {
+		result[i] = map[string]string{}
+		index[wrapKeyID(password)] = i
+	}
+	registry, err := readBindingRegistry(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Unix()
+	for _, grant := range registry.Grants {
+		if i, ok := index[grant.PasswordID]; ok && grant.PasswordID != "" && grant.ExpiresAt > now {
+			result[i][grant.Provider] = grant.Account
+		}
+	}
+	return result, nil
+}
+
 func (s *maxAccountStore) removeAccount(path, id string) error {
 	accountLock, err := s.lock(id)
 	if err != nil {
