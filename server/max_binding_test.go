@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/klauspost/compress/zstd"
+	"github.com/pierrec/lz4/v4"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
@@ -72,35 +72,50 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 				return
 			}
 			defer conn.CloseNow()
+			// web.max.ru framing: 10-byte header + msgpack in binary messages.
 			for _, opcode := range []uint16{6, 19, 158} {
-				var msg maxWSMessage
-				if err := wsjson.Read(r.Context(), conn, &msg); err != nil {
-					t.Error(err)
-					return
-				}
-				if msg.Opcode != opcode || msg.Command != 0 || msg.Version != 11 {
+				typ, frame, err := conn.Read(r.Context())
+				if err != nil || typ != websocket.MessageBinary || len(frame) < 10 || frame[0] != 10 || frame[1] != 0 ||
+					binary.BigEndian.Uint16(frame[4:6]) != opcode {
 					t.Error("unexpected MAX web request")
 					return
 				}
+				var request map[string]any
+				if err := msgpack.Unmarshal(frame[10:], &request); err != nil {
+					t.Error(err)
+					return
+				}
+				var reply map[any]any
 				switch opcode {
 				case 6:
-					if msg.Payload["deviceId"] != "device-assigned" {
-						t.Error("wrong device")
+					agent, _ := request["userAgent"].(map[string]any)
+					if request["deviceId"] != "device-assigned" || agent["deviceType"] != "WEB" || agent["appVersion"] != "26.12.1" {
+						t.Error("INIT must carry the assigned device and the web profile")
 					}
-					if agent, _ := msg.Payload["userAgent"].(map[string]any); agent["locale"] != "ru" || agent["osVersion"] != "Windows" {
-						t.Error("INIT must carry the desktop web profile")
-					}
-					msg.Payload = nil
 				case 19:
-					if msg.Payload["token"] != "token-assigned" {
+					if request["token"] != "token-assigned" {
 						t.Error("wrong account")
 					}
-					msg.Payload = map[string]any{"token": "token-rotated"}
+					// Real LOGIN replies are LZ4-compressed and carry integer-keyed maps.
+					reply = map[any]any{"token": "token-rotated", "chats": map[any]any{int64(-71128136): "group"},
+						"padding": strings.Repeat("x", 200)}
 				case 158:
-					msg.Payload = map[string]any{"token": "call-token"}
+					reply = map[any]any{"token": "call-token"}
 				}
-				msg.Command = 1
-				if err := wsjson.Write(r.Context(), conn, msg); err != nil {
+				body, _ := msgpack.Marshal(reply)
+				flag := byte(0)
+				if opcode == 19 {
+					packed := make([]byte, lz4.CompressBlockBound(len(body)))
+					n, err := lz4.CompressBlock(body, packed, nil)
+					if err != nil || n == 0 {
+						t.Error("lz4", err)
+						return
+					}
+					flag = byte((len(body) + n - 1) / n)
+					body = packed[:n]
+				}
+				header := []byte{10, 1, frame[2], frame[3], frame[4], frame[5], flag, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}
+				if err := conn.Write(r.Context(), websocket.MessageBinary, append(header, body...)); err != nil {
 					t.Error(err)
 					return
 				}

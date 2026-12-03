@@ -5,17 +5,16 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
 	"github.com/vmihailenco/msgpack/v5"
@@ -31,13 +30,13 @@ const (
 
 const maxDesktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
 
-var maxWebAgent = map[string]string{
+// The web client profile as web.max.ru sends it in INIT (opcode 6). The session is
+// bound to deviceId only, so the phone WebView metadata is not needed here.
+var maxWebAgent = map[string]any{
 	"deviceType": "WEB", "pushDeviceType": "WEBPUSH", "locale": "ru", "deviceLocale": "ru",
-	"osVersion": "Windows", "deviceName": "Chrome", "headerUserAgent": maxDesktopAgent,
-	"appVersion": "26.10.3", "screen": "1920x1080 1.0x", "timezone": "Europe/Moscow",
+	"osVersion": "Windows", "deviceName": "Chrome", "headerUserAgent": maxDesktopAgent, "isPwa": false,
+	"appVersion": "26.12.1", "screen": "1080x1920 1.0x", "timezone": "Europe/Moscow",
 }
-
-var maxWebMirrors =[]string{"wss://ws-api.oneme.ru/websocket", "wss://ws-api.max.ru/websocket"}
 
 var errMAXLogin = errors.New("MAX: session refused; reconnect the account")
 var errMAXSocket = errors.New("MAX websocket unavailable")
@@ -69,8 +68,6 @@ type maxWSMessage struct {
 func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rotate func(string) error) (string, error) {
 	hello := map[string]any{"deviceId": account.DeviceID, "userAgent": account.UserAgent}
 	if account.Transport == "web" {
-		// MAX refuses INIT with the phone WebView profile (ru-RU, Android screen);
-		// the session is bound to deviceId only, so send the desktop web profile.
 		hello["userAgent"] = maxWebAgent
 	}
 	login := map[string]any{
@@ -85,64 +82,17 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 			HTTPHeader: http.Header{"Origin": []string{maxWebOrigin}},
 		}
 		options.HTTPHeader.Set("User-Agent", maxDesktopAgent)
-		urls := []string{t.webURL}
-		if t.webURL == maxWebSocket {
-			urls = append(urls, maxWebMirrors...)
-		}
-		var conn *websocket.Conn
-		var err error
-		for _, address := range urls {
-			dialContext, cancel := context.WithTimeout(ctx, 6*time.Second)
-			conn, _, err = websocket.Dial(dialContext, address, options)
-			cancel()
-			if err == nil {
-				break
-			}
-		}
+		conn, _, err := websocket.Dial(ctx, t.webURL, options)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errMAXSocket, err)
 		}
 		defer conn.CloseNow()
 		conn.SetReadLimit(maxDecoded)
-		var seq uint16
-		exchange = func(op uint16, body map[string]any) (map[string]any, error) {
-			seq++
-			err := wsjson.Write(ctx, conn, maxWSMessage{11, 0, seq, op, body})
-			if err != nil {
-				return nil, err
-			}
-			for i := 0; i < 64; i++ {
-				_, raw, err := conn.Read(ctx)
-				if err != nil {
-					return nil, err
-				}
-				// Pushes and frames of other shapes are skipped, not fatal; answers match by opcode.
-				var response struct {
-					Command int64           `json:"cmd"`
-					Opcode  int64           `json:"opcode"`
-					Payload json.RawMessage `json:"payload"`
-				}
-				if json.Unmarshal(raw, &response) != nil || response.Opcode != int64(op) {
-					continue
-				}
-				switch response.Command {
-				case 1:
-					payload := map[string]any{}
-					_ = json.Unmarshal(response.Payload, &payload)
-					return payload, nil
-				case 3:
-					var refusal struct {
-						Error string `json:"error"`
-					}
-					_ = json.Unmarshal(response.Payload, &refusal)
-					if op == 6 || (refusal.Error != "" && !strings.HasPrefix(refusal.Error, "login.")) {
-						return nil, fmt.Errorf("MAX refused opcode %d: %s", op, refusal.Error)
-					}
-					return nil, errMAXLogin
-				}
-			}
-			return nil, errors.New("MAX: expected web response did not arrive")
-		}
+		// web.max.ru now speaks the application framing (10-byte header + msgpack)
+		// in binary WebSocket messages; JSON text frames are closed after INIT.
+		hello["clientSessionId"] = time.Now().UnixMilli()
+		session := &maxAppSession{conn: websocket.NetConn(ctx, conn, websocket.MessageBinary)}
+		exchange = session.exchange
 	case "app":
 		conn, err := t.dialApp(ctx)
 		if err != nil {
@@ -236,6 +186,11 @@ func (s *maxAppSession) exchange(op uint16, request map[string]any) (map[string]
 		case 1:
 			return decodeMAXAppBody(header[6], body)
 		case 3:
+			// Only a refused session (login.*) asks the owner to rebind; other refusals name the step.
+			refusal, _ := decodeMAXAppBody(header[6], body)
+			if name, _ := refusal["error"].(string); name != "" && !strings.HasPrefix(name, "login.") {
+				return nil, fmt.Errorf("MAX refused opcode %d: %s", op, name)
+			}
 			return nil, errMAXLogin
 		}
 	}
@@ -259,24 +214,75 @@ func decodeMAXAppBody(flag byte, data []byte) (map[string]any, error) {
 			return nil, err
 		}
 	default:
+		// The flag is the compression ratio; the body is a raw LZ4 block (as web.max.ru decodes it).
 		output := make([]byte, maxDecoded)
-		for _, offset := range []int{0, 4, 2} {
-			if len(data) <= offset {
-				continue
-			}
-			n, err := lz4.UncompressBlock(data[offset:], output)
-			if err == nil && n > 0 {
-				var payload map[string]any
-				if msgpack.Unmarshal(output[:n], &payload) == nil {
-					return payload, nil
-				}
-			}
+		n, err := lz4.UncompressBlock(data, output)
+		if err != nil || n == 0 {
+			return nil, fmt.Errorf("MAX: cannot decode LZ4 response: %v", err)
 		}
-		return nil, errors.New("MAX: cannot decode application LZ4 response")
+		data = output[:n]
 	}
-	var payload map[string]any
-	if err := msgpack.Unmarshal(data, &payload); err != nil {
-		return nil, errors.New("MAX: invalid application response body")
+	return unmarshalMAX(data)
+}
+
+// maxBigInt carries msgpack extension 1, which MAX uses for 64-bit numbers (JS bigint).
+type maxBigInt string
+
+func init() {
+	msgpack.RegisterExtDecoder(1, maxBigInt(""), func(d *msgpack.Decoder, v reflect.Value, n int) error {
+		raw := make([]byte, n)
+		if err := d.ReadFull(raw); err != nil {
+			return err
+		}
+		var inner any
+		if err := msgpack.Unmarshal(raw, &inner); err != nil {
+			return err
+		}
+		v.SetString(fmt.Sprint(inner))
+		return nil
+	})
+}
+
+func unmarshalMAX(data []byte) (map[string]any, error) {
+	// MAX maps can have integer keys (chat IDs), so decode keys of any type.
+	decoder := msgpack.NewDecoder(bytes.NewReader(data))
+	decoder.SetMapDecoder(func(d *msgpack.Decoder) (any, error) { return d.DecodeUntypedMap() })
+	decoded, err := decoder.DecodeInterface()
+	if err != nil {
+		return nil, fmt.Errorf("MAX: invalid response body: %v", err)
+	}
+	if decoded == nil {
+		return map[string]any{}, nil
+	}
+	payload, ok := normalizeMAX(decoded).(map[string]any)
+	if !ok {
+		return nil, errors.New("MAX: response body is not an object")
 	}
 	return payload, nil
+}
+
+// normalizeMAX turns maps with numeric keys into string-keyed maps, so nested
+// fields such as tokenAttrs.LOGIN.token read the same way at every level.
+func normalizeMAX(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			v[key] = normalizeMAX(item)
+		}
+		return v
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[fmt.Sprint(key)] = normalizeMAX(item)
+		}
+		return out
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeMAX(item)
+		}
+		return v
+	case maxBigInt:
+		return string(v)
+	}
+	return value
 }
