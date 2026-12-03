@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
+
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -50,7 +50,7 @@ func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[strin
 		Password string   `json:"password"`
 	}
 	if json.NewDecoder(io.LimitReader(input, 4096)).Decode(&request) != nil ||
-		len(request.Accounts) < 1 || len(request.Accounts) > 2 || request.Days < 1 || request.Days > 365 ||
+		len(request.Accounts) > 2 || request.Days < 1 || request.Days > 365 ||
 		len(request.Password) == 0 || len(request.Password) > 256 {
 		return nil, errors.New("invalid binding request")
 	}
@@ -70,8 +70,10 @@ func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[strin
 	}
 	result := make(map[string]string)
 	now := time.Now()
+	passwordID := wrapKeyID(request.Password)
 	for key, grant := range registry.Grants {
-		if grant.ExpiresAt <= now.Unix() {
+		// The config's accounts are replaced as a whole; an empty list unbinds it.
+		if grant.ExpiresAt <= now.Unix() || grant.PasswordID == passwordID {
 			delete(registry.Grants, key)
 		}
 	}
@@ -90,12 +92,11 @@ func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[strin
 		if result[provider] != "" || registry.Sockets[provider] != "" {
 			return nil, errors.New("expected one built-in account per provider")
 		}
-		var secret [32]byte
-		rand.Read(secret[:])
+		secret := bindingSecret(provider, request.Password)
 		digest := sha256.Sum256(secret[:])
 		registry.Grants[hex.EncodeToString(digest[:])] = bindingGrant{
 			Provider: provider, Account: id, Peer: request.Peer,
-			ExpiresAt: now.Add(time.Duration(request.Days) * 24 * time.Hour).Unix(), PasswordID: wrapKeyID(request.Password),
+			ExpiresAt: now.Add(time.Duration(request.Days) * 24 * time.Hour).Unix(), PasswordID: passwordID,
 		}
 		result[provider] = base64.RawURLEncoding.EncodeToString(secret[:])
 	}
@@ -103,6 +104,12 @@ func (s *maxAccountStore) issueBindings(path string, input io.Reader) (map[strin
 		return nil, err
 	}
 	return result, nil
+}
+
+// bindingSecret is derived from the config password, so the app computes the same
+// key from an ordinary config link and binding an account never changes the link.
+func bindingSecret(provider, password string) [32]byte {
+	return sha256.Sum256([]byte("mrtt-turn-binding\x00" + provider + "\x00" + password))
 }
 
 func (s *maxAccountStore) removeAccount(path, id string) error {

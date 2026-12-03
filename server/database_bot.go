@@ -731,16 +731,10 @@ func getNextRawIP() string {
 			used[dev.RawIP] = true
 		}
 	}
-	address := rawSubnet.Addr().As4()
-	for b3 := 0; b3 <= 255; b3++ {
-		for b4 := 1; b4 <= 254; b4++ {
-			ip := netip.AddrFrom4([4]byte{address[0], address[1], byte(b3), byte(b4)}).String()
-			if ip == rawServerAddr {
-				continue
-			}
-			if !used[ip] {
-				return ip
-			}
+	for addr := rawSubnet.Addr(); rawSubnet.Contains(addr); addr = addr.Next() {
+		ip := addr.String()
+		if isRawClientIP(ip) && !used[ip] {
+			return ip
 		}
 	}
 	return ""

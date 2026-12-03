@@ -52,6 +52,20 @@ func TestIssueProfileWithBothProviders(t *testing.T) {
 			t.Fatal("incorrect grant scope")
 		}
 	}
+	// Same vector as the Android test: the app derives this key from the config link.
+	if secrets["max"] != "4zicLEvdPHwTvSca36INz4Hxmu3TobRKMdo8t888fz4" {
+		t.Fatal("binding key is not derived from the config password")
+	}
+	if _, err := store.issueBindings(path, strings.NewReader(`{"accounts":["max1"],"peer":"example.test:56000","days":30,"password":"client-password"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if rebound, _ := readBindingRegistry(path); len(rebound.Grants) != 1 {
+		t.Fatal("rebinding must replace the config's previous accounts")
+	}
+	if _, err := store.issueBindings(path, strings.NewReader(`{"accounts":["vk1","max1"],"peer":"example.test:56000","days":30,"password":"client-password"}`)); err != nil {
+		t.Fatal(err)
+	}
+	registry, _ = readBindingRegistry(path)
 	previousDB := db
 	t.Cleanup(func() { db = previousDB })
 	db = &Database{Passwords: map[string]*PasswordEntry{"client-password": {}}}

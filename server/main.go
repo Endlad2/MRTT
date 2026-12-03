@@ -149,7 +149,11 @@ func main() {
 			*tunAddr = "10.66.67.1/24"
 		}
 	}
-	if err := configureWGNetwork(*iface, *tunAddr); err != nil {
+	configureNetwork := configureWGNetwork
+	if *nativeOnly {
+		configureNetwork = configureRawNetwork
+	}
+	if err := configureNetwork(*iface, *tunAddr); err != nil {
 		log.Fatalf("[CONFIG] %v", err)
 	}
 	if *listenRaw != "" && wgIfaceName == rawIfaceName {
@@ -532,6 +536,29 @@ func main() {
 
 var instanceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 var ifaceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,15}$`)
+
+// configureRawNetwork applies --iface/--tun-addr to the raw TUN used by --native-only,
+// so several panel instances on one host get their own interface and subnet.
+func configureRawNetwork(iface, cidr string) error {
+	if iface != "" {
+		if !ifaceNamePattern.MatchString(iface) {
+			return fmt.Errorf("недопустимое имя интерфейса %q", iface)
+		}
+		rawIfaceName = iface
+	}
+	if cidr == "" {
+		return nil
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 16 || prefix.Bits() > 24 ||
+		prefix.Addr() == prefix.Masked().Addr() || prefix.Addr().As4()[3] == 255 {
+		return fmt.Errorf("--tun-addr: нужен адрес хоста IPv4 в подсети от /16 до /24")
+	}
+	rawServerAddr = prefix.Addr().String()
+	rawServerCIDR = prefix.String()
+	rawSubnet = prefix.Masked()
+	return nil
+}
 
 func configureWGNetwork(iface, cidr string) error {
 	if iface != "" {

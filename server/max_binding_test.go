@@ -63,8 +63,8 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 
 	fakeMAX := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/websocket" {
-			if r.UserAgent() != "MRTT test user agent" {
-				t.Error("WebSocket must use the agent from the stored account metadata")
+			if r.UserAgent() != maxDesktopAgent {
+				t.Error("WebSocket must present the desktop web profile MAX accepts")
 			}
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{"web.max.ru"}})
 			if err != nil {
@@ -86,6 +86,9 @@ func TestMAXBindingUsesAssignedAccountAndRotatesEncryptedSession(t *testing.T) {
 				case 6:
 					if msg.Payload["deviceId"] != "device-assigned" {
 						t.Error("wrong device")
+					}
+					if agent, _ := msg.Payload["userAgent"].(map[string]any); agent["locale"] != "ru" || agent["osVersion"] != "Windows" {
+						t.Error("INIT must carry the desktop web profile")
 					}
 					msg.Payload = nil
 				case 19:

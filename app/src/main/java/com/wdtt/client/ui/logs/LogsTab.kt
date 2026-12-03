@@ -21,8 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Notes
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Terminal
+import com.wdtt.client.ui.mrttGlass
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -90,46 +92,22 @@ fun LogsTab() {
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    val loggingEnabled by TunnelManager.loggingEnabled.collectAsStateWithLifecycle()
+    fun logText() = buildString {
+        if (pinnedStatsMessage != null) appendLine(pinnedStatsMessage)
+        scrollableLogs.forEach { appendLine("${it.message} (x${it.count})") }
+    }.trim()
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        val switchShape = RoundedCornerShape(28.dp)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).mrttGlass(switchShape)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "Лог событий",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row {
-                IconButton(onClick = { TunnelManager.clearLogs() }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Clear", tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = {
-                    val text = buildString {
-                        if (pinnedStatsMessage != null) {
-                            appendLine(pinnedStatsMessage)
-                        }
-                        scrollableLogs.forEach { appendLine("${it.message} (x${it.count})") }
-                    }.trim()
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("WDTT Logs", text))
-                    Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
-                }) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = {
-                    val uiLogText = buildString {
-                        if (pinnedStatsMessage != null) {
-                            appendLine(pinnedStatsMessage)
-                        }
-                        scrollableLogs.forEach { appendLine("${it.message} (x${it.count})") }
-                    }.trim()
-                    exportFullLog(context, uiLogText)
-                }) {
-                    Icon(Icons.Default.Share, contentDescription = "Export logs", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
+            Text("Активное логирование", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Switch(checked = loggingEnabled, onCheckedChange = { TunnelManager.loggingEnabled.value = it })
         }
 
         val colors = MaterialTheme.colorScheme
@@ -174,8 +152,9 @@ fun LogsTab() {
         Card(
             modifier = Modifier.fillMaxSize(),
             colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow, contentColor = colors.onSurface),
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(36.dp),
         ) {
+          Box(Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (pinnedStatsMessage != null || uptimeText != null) {
                     Surface(
@@ -269,21 +248,16 @@ fun LogsTab() {
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Notes,
+                                imageVector = Icons.Outlined.Terminal,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(28.dp),
                                 tint = colors.onSurfaceVariant
                             )
                             Text(
-                                text = "Логи пусты",
+                                text = "Событий пока нет",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Здесь будут отображаться события туннеля",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -302,6 +276,20 @@ fun LogsTab() {
                     }
                 }
             }
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
+                IconButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("MRTT Logs", logText()))
+                    Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Default.ContentCopy, contentDescription = "Копировать журнал") }
+                IconButton(onClick = { exportFullLog(context, logText()) }) {
+                    Icon(Icons.Outlined.Share, contentDescription = "Поделиться журналом")
+                }
+                IconButton(onClick = { TunnelManager.clearLogs() }) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Очистить журнал")
+                }
+            }
+          }
         }
     }
 }

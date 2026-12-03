@@ -68,7 +68,7 @@ internal fun ConnectionHome(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val orbSize = minOf(218.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
+            val orbSize = minOf(330.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -96,10 +96,8 @@ internal fun ConnectionHome(
                     fontWeight = FontWeight.Bold,
                     color = if (running || busy) colors.primary else colors.onSurfaceVariant,
                 )
-                if (running) {
-                    ConnectionUptime()
-                    TrafficChart()
-                }
+                ConnectionUptime()
+                if (running) TrafficChart()
                 if (running || busy) {
                     val workers by TunnelManager.activeWorkers.collectAsStateWithLifecycle()
                     Text("Воркеров: $workers", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -107,12 +105,13 @@ internal fun ConnectionHome(
             }
         }
         val profileShape = RoundedCornerShape(24.dp)
-        if (running && profileName.isNotBlank()) Surface(onClick = openProfiles, modifier = Modifier.fillMaxWidth().mrttGlass(profileShape),
+        val chosen = profileId.isNotBlank() && profileName.isNotBlank()
+        Surface(onClick = openProfiles, modifier = Modifier.fillMaxWidth().mrttGlass(profileShape),
             shape = profileShape, color = Color.Transparent, contentColor = colors.onSurface) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text(profileName, style = MaterialTheme.typography.titleSmall,
+                Text(if (chosen) profileName else "Профиль не выбран", style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(peer.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                Text(if (chosen) peer.orEmpty() else "Нажмите, чтобы выбрать", style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -130,7 +129,8 @@ private fun ConnectionUptime() {
         }
     }
     Text(String.format(Locale.getDefault(), "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60),
-        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f))
 }
 
 @Composable

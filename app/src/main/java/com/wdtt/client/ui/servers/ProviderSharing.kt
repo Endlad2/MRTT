@@ -180,45 +180,25 @@ internal fun ProviderAccountFields(
     }
 }
 
-internal suspend fun bindAccessLink(context: Context, server: ManagedServer, accounts: Map<String, String>, preferred: String,
-    name: String, days: Int, password: String): String {
-    require(server.adminApiToken.isNotBlank() && server.adminCertPin.isNotBlank())
+/**
+ * Привязывает к конфигу аккаунты VK/MAX только на сервере: ссылка конфига не меняется,
+ * клиент выводит ключ привязки из пароля. Пустой список отвязывает конфиг.
+ */
+internal suspend fun bindConfigAccounts(context: Context, server: ManagedServer, accounts: Map<String, String>,
+    days: Int, password: String) {
     val host = PeerAddress.host(server.ip).removeSurrounding("[", "]")
     val address = if (':' in host) "[$host]" else host
     val peer = "$address:${if (server.manualPortsEnabled) server.dtlsPort else 56000}"
-    val endpoint = "https://$address:$bindingPort/api/turn-binding"
-    val keys = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("accounts", JSONArray(accounts.values.toList())).put("peer", peer).put("days", days)
-            .put("password", password)
+    withContext(Dispatchers.IO) {
+        val body = JSONObject().put("accounts", JSONArray(accounts.values.toList())).put("peer", peer)
+            .put("days", days.coerceIn(1, 365)).put("password", password)
         ManagedServerSSH.connect(context, server).use { ssh ->
             val payload = body.toString().toByteArray()
             try {
-                JSONObject(ssh.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --issue-turn-binding", payload))
+                ssh.runRoot("$accountCommand --turn-bindings /etc/wdtt/turn-bindings.json --issue-turn-binding", payload)
             } finally { payload.fill(0) }
         }
     }
-    val grants = accounts.keys.map { provider ->
-        TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer).put("url", endpoint)
-            .put("grant", keys.getString(provider)).put("pin", server.adminCertPin).toString())
-    }
-    val active = preferred.takeIf { it in accounts } ?: accounts.keys.first()
-    return LegacyMrttLink.shareProfile(name, password, ProfileTurnBindings(active, grants, defaultTunnel = true))
-}
-
-private fun accessLinkKey(serverId: String, password: String): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(password.toByteArray())
-    return "$serverId:${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)}"
-}
-
-internal fun saveManagedAccessLink(context: Context, serverId: String, password: String, link: String) {
-    val values = context.getSharedPreferences("managed_access_links", Context.MODE_PRIVATE)
-    check(values.edit().putString(accessLinkKey(serverId, password), SecureStringStore(context).encrypt(link)).commit())
-}
-
-internal fun managedAccessLink(context: Context, serverId: String, password: String): String? {
-    val encrypted = context.getSharedPreferences("managed_access_links", Context.MODE_PRIVATE)
-        .getString(accessLinkKey(serverId, password), null) ?: return null
-    return SecureStringStore(context).decrypt(encrypted)
 }
 
 internal fun copyAccessLink(context: Context, link: String) {

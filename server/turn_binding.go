@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -140,6 +141,8 @@ func turnBindingHandler(path string, accountProvider *accountBindingProvider) ht
 					stage = "call-missing"
 				}
 				w.Header().Set("MRTT-MAX-Stage", stage)
+				// Error text names the refused step only; tokens never enter these errors.
+				fmt.Fprintf(os.Stderr, "MAX binding %s: %v\n", stage, err)
 			}
 			w.WriteHeader(http.StatusBadGateway)
 			return

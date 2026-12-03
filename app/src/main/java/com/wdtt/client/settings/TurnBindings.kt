@@ -3,9 +3,45 @@ package com.wdtt.client
 import android.content.Context
 import org.json.JSONObject
 import org.json.JSONArray
+import java.net.InetSocketAddress
 import java.net.URI
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
 import java.util.Base64
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+
+internal const val BINDING_PORT = 56002
+
+/** Тот же ключ считает сервер (bindingSecret): привязка аккаунта не меняет ссылку конфига. */
+internal fun bindingKey(provider: String, password: String): String =
+    Base64.getUrlEncoder().withoutPadding().encodeToString(
+        MessageDigest.getInstance("SHA-256").digest("mrtt-turn-binding\u0000$provider\u0000$password".toByteArray()))
+
+/**
+ * Первое подключение запоминает сертификат API сервера (как SSH-ключ в TOFU),
+ * дальше Go-клиент проверяет TLS по этому отпечатку.
+ */
+@android.annotation.SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
+internal suspend fun serverCertificatePin(host: String, port: Int): String = withContext(Dispatchers.IO) {
+    val collect = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+    val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(collect), null) }
+    (tls.socketFactory.createSocket() as SSLSocket).use { socket ->
+        socket.connect(InetSocketAddress(host, port), 8_000)
+        socket.soTimeout = 8_000
+        socket.startHandshake()
+        "sha256/" + Base64.getEncoder().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(socket.session.peerCertificates.first().encoded))
+    }
+}
 
 internal class TurnBindingConfig private constructor(
     val provider: String,
@@ -149,10 +185,26 @@ internal class TurnBindings(context: Context) {
     }
 
     suspend fun selectSource(profileId: String, peer: String, useServer: Boolean): Boolean {
-        val saved = storedOptions(profileId, peer) ?: return !useServer
+        val stored = storedOptions(profileId, peer)?.takeIf { !useServer || it.active.peer == peer }
+        val saved = stored ?: if (useServer) derivedOptions(profileId, peer) ?: return false else return true
         if (useServer) requirePeer(saved.active, peer)
         profiles.updateBinding(profileId, secrets.encrypt(saved.copy(serverSelected = useServer).encode()))
         return true
+    }
+
+    /** Серверная привязка из обычной ссылки конфига: ключ выводится из пароля, сервер решает, какой аккаунт выдать. */
+    private suspend fun derivedOptions(profileId: String, peer: String): ProfileTurnBindings? {
+        val password = profiles.getProfileOnce(profileId)?.password?.takeIf(String::isNotBlank) ?: return null
+        val host = PeerAddress.host(peer).removeSurrounding("[", "]")
+        val address = if (':' in host) "[$host]" else host
+        val pin = serverCertificatePin(host, BINDING_PORT)
+        val grants = listOf("vk", "max").map { provider ->
+            TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer)
+                .put("url", "https://$address:$BINDING_PORT/api/turn-binding").put("grant", bindingKey(provider, password))
+                .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else 20).put("pin", pin).toString())
+        }
+        val provider = settings.transportProvider(profileId).first() ?: "vk"
+        return ProfileTurnBindings(provider, grants, serverSelected = false)
     }
 
     suspend fun remove(profileId: String, peer: String) {

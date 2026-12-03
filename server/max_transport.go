@@ -29,7 +29,15 @@ const (
 	maxDecoded    = 8 << 20
 )
 
-var maxWebMirrors = []string{"wss://ws-api.oneme.ru/websocket", "wss://ws-api.max.ru/websocket"}
+const maxDesktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
+
+var maxWebAgent = map[string]string{
+	"deviceType": "WEB", "pushDeviceType": "WEBPUSH", "locale": "ru", "deviceLocale": "ru",
+	"osVersion": "Windows", "deviceName": "Chrome", "headerUserAgent": maxDesktopAgent,
+	"appVersion": "26.10.3", "screen": "1920x1080 1.0x", "timezone": "Europe/Moscow",
+}
+
+var maxWebMirrors =[]string{"wss://ws-api.oneme.ru/websocket", "wss://ws-api.max.ru/websocket"}
 
 var errMAXLogin = errors.New("MAX: session refused; reconnect the account")
 var errMAXSocket = errors.New("MAX websocket unavailable")
@@ -60,6 +68,11 @@ type maxWSMessage struct {
 // the same device ID and client metadata on each exchange.
 func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rotate func(string) error) (string, error) {
 	hello := map[string]any{"deviceId": account.DeviceID, "userAgent": account.UserAgent}
+	if account.Transport == "web" {
+		// MAX refuses INIT with the phone WebView profile (ru-RU, Android screen);
+		// the session is bound to deviceId only, so send the desktop web profile.
+		hello["userAgent"] = maxWebAgent
+	}
 	login := map[string]any{
 		"token": account.Token, "interactive": true, "chatsCount": 0,
 		"chatsSync": 0, "contactsSync": 0, "presenceSync": 0, "draftsSync": 0,
@@ -71,9 +84,7 @@ func (t maxAuthTransport) callToken(ctx context.Context, account maxAccount, rot
 			HTTPClient: t.http,
 			HTTPHeader: http.Header{"Origin": []string{maxWebOrigin}},
 		}
-		if agent := account.UserAgent["headerUserAgent"]; agent != "" && len(agent) <= 512 && !strings.ContainsAny(agent, "\r\n") {
-			options.HTTPHeader.Set("User-Agent", agent)
-		}
+		options.HTTPHeader.Set("User-Agent", maxDesktopAgent)
 		urls := []string{t.webURL}
 		if t.webURL == maxWebSocket {
 			urls = append(urls, maxWebMirrors...)

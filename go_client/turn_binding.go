@@ -92,7 +92,8 @@ func (b *turnBinding) credentials(ctx context.Context) (string, string, []string
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return "", "", nil, errors.New("сервер отклонил ключ привязки TURN")
+		return "", "", nil, errors.New("на сервере к этому конфигу не привязан аккаунт " + strings.ToUpper(b.provider) +
+			": выберите его в настройках конфига на экране сервера")
 	case http.StatusConflict:
 		if b.provider == "max" {
 			return "", "", nil, errors.New("MAX отклонил сессию привязки: владелец сервера должен заново привязать аккаунт")

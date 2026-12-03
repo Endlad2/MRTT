@@ -98,9 +98,7 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             try {
                                 val link = withContext(Dispatchers.IO) {
                                     val links = members.map { entry ->
-                                        entry.label to (subscription.links[entry.password]
-                                            ?: managedAccessLink(context, server.id, entry.password)
-                                            ?: accessProfileLink(entry, server.ip, port))
+                                        entry.label to accessProfileLink(entry, server.ip, port)
                                     }
                                     LegacyMrttLink.shareSubscription(subscription.name, links)
                                 }
@@ -149,11 +147,13 @@ internal fun AccessSubscriptions(server: ManagedServer, profiles: List<AdminApiC
                             subscriptions = withContext(Dispatchers.IO) {
                                 val links = linkedMapOf<String, String>()
                                 for (entry in chosen) {
-                                    val saved = initial.links[entry.password]?.takeIf { initial.accounts == selection && initial.provider == active }
                                     val secondsLeft = entry.expiresAt - System.currentTimeMillis() / 1000
                                     val days = ((secondsLeft + 86_399) / 86_400).coerceIn(1, 365).toInt()
-                                    links[entry.password] = saved ?: bindAccessLink(context, server, selection, active,
-                                        entry.label.ifBlank { "MRTT" }, days, entry.password)
+                                    if (initial.accounts != selection || entry.password !in initial.passwords) {
+                                        bindConfigAccounts(context, server, selection, days, entry.password)
+                                    }
+                                    val port = if (server.manualPortsEnabled) server.dtlsPort else 56000
+                                    links[entry.password] = accessProfileLink(entry, server.ip, port)
                                 }
                                 val updated = previous.filterNot { it.id == initial.id } + AccessSubscription(initial.id, title, links.keys.toSet(), selection, active, links)
                                 val data = JSONArray()

@@ -109,7 +109,7 @@ internal fun SettingsTab(store: SettingsStore, state: SettingsStore.TransportScr
                         if (changed) {
                             message = ""
                             revision++
-                        } else message = "Серверный доступ берётся из ссылки MRTT для текущего адреса. Импортируйте её во вкладке «Профили»."
+                        } else message = "Сервер конфига не ответил. Проверьте подключение к интернету и что MRTT на сервере обновлён."
                     }
                 },
             )

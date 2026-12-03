@@ -757,7 +757,7 @@ private fun PasswordDetailsSheet(
 
     val link by produceState<String?>(null, entry, host, peerPort) {
         value = withContext(Dispatchers.IO) {
-            managedAccessLink(context, serverId, entry.password) ?: accessProfileLink(entry, host, peerPort)
+            accessProfileLink(entry, host, peerPort)
         }
     }
     val mrttLink = link ?: return

@@ -13,6 +13,12 @@ class ProfileTurnBindingsTest {
         assertEquals(10, SettingsStore.vkCallCount(100))
     }
 
+    @Test
+    fun bindingKeyMatchesServerDerivation() {
+        // Тот же вектор проверяет server/binding_owner_test.go.
+        assertEquals("4zicLEvdPHwTvSca36INz4Hxmu3TobRKMdo8t888fz4", bindingKey("max", "client-password"))
+    }
+
     private fun grant(provider: String): TurnBindingConfig = TurnBindingConfig.parse(
         """{"provider":"$provider","peer":"vpn.example:56000","url":"https://vpn.example/api/turn-binding","grant":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""",
     )
