@@ -112,6 +112,55 @@ func bindingSecret(provider, password string) [32]byte {
 	return sha256.Sum256([]byte("mrtt-turn-binding\x00" + provider + "\x00" + password))
 }
 
+// migrateBindingKeys moves grants issued with random keys (the old links) under
+// the key derived from their config password, so the app finds them from an
+// ordinary config link. Grants whose password is gone are left untouched.
+func migrateBindingKeys(path string) error {
+	lock, err := lockServerFile(path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	registry, err := readBindingRegistry(path)
+	if err != nil {
+		return err
+	}
+	passwords := map[string]string{}
+	dbMutex.Lock()
+	if db != nil {
+		if db.MainPassword != "" {
+			passwords[wrapKeyID(db.MainPassword)] = db.MainPassword
+		}
+		for password := range db.Passwords {
+			passwords[wrapKeyID(password)] = password
+		}
+	}
+	dbMutex.Unlock()
+	changed := false
+	for key, grant := range registry.Grants {
+		password, ok := passwords[grant.PasswordID]
+		if !ok || grant.PasswordID == "" {
+			continue
+		}
+		secret := bindingSecret(grant.Provider, password)
+		digest := sha256.Sum256(secret[:])
+		derived := hex.EncodeToString(digest[:])
+		if derived == key {
+			continue
+		}
+		// The newest grant of a config and provider wins when several old links exist.
+		if existing, ok := registry.Grants[derived]; !ok || existing.ExpiresAt < grant.ExpiresAt {
+			registry.Grants[derived] = grant
+		}
+		delete(registry.Grants, key)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return writeBindingRegistry(path, registry)
+}
+
 // listConfigBindings answers, for each config password in the request (same order),
 // which VK/MAX account the server issues TURN from, so the app shows and keeps the choice.
 func listConfigBindings(path string, input io.Reader) ([]map[string]string, error) {

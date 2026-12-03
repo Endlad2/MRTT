@@ -266,6 +266,11 @@ func main() {
 	defer signal.Stop(sig)
 
 	initDB(*configDir, mainPasswordValue, *adminID, botTokenValue)
+	if *bindings != "" {
+		if err := migrateBindingKeys(*bindings); err != nil {
+			log.Printf("[TURN] Привязки по старым ссылкам не перенесены: %v", err)
+		}
+	}
 	desiredState := desiredFile{path: *desired, templatePath: *routingTemplate}
 
 	// Ключ диагностики (netdiag.go): без него сервер отвечает только на

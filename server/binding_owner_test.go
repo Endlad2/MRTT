@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIssueProfileWithBothProviders(t *testing.T) {
@@ -106,5 +107,39 @@ func TestIssueProfileWithBothProviders(t *testing.T) {
 		if grant.Account != "vk1" {
 			t.Fatal("removed MAX account still has a grant")
 		}
+	}
+}
+
+func TestOldLinkGrantsMoveToTheConfigKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grants.json")
+	future := time.Now().Add(time.Hour).Unix()
+	registry := bindingRegistry{Grants: map[string]bindingGrant{
+		"aa": {Provider: "max", Account: "max1", Peer: "example.test:56000", ExpiresAt: future, PasswordID: wrapKeyID("client-password")},
+		"bb": {Provider: "max", Account: "max1", Peer: "example.test:56000", ExpiresAt: future - 10, PasswordID: wrapKeyID("client-password")},
+		"cc": {Provider: "vk", Account: "vk1", Peer: "example.test:56000", ExpiresAt: future, PasswordID: wrapKeyID("deleted-password")},
+	}}
+	if err := writeBindingRegistry(path, registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previousDB := db
+	t.Cleanup(func() { db = previousDB })
+	db = &Database{Passwords: map[string]*PasswordEntry{"client-password": {}}}
+	if err := migrateBindingKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := readBindingRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := bindingSecret("max", "client-password")
+	digest := sha256.Sum256(secret[:])
+	if grant, ok := migrated.Grants[hex.EncodeToString(digest[:])]; !ok || grant.ExpiresAt != future || len(migrated.Grants) != 2 {
+		t.Fatalf("old link grants were not moved to the config key: %v", migrated.Grants)
+	}
+	if _, ok := migrated.Grants["cc"]; !ok {
+		t.Fatal("a grant without a known password must stay as it is")
 	}
 }
