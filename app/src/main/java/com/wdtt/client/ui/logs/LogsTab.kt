@@ -152,13 +152,13 @@ fun LogsTab() {
         Card(
             modifier = Modifier.fillMaxSize(),
             colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow, contentColor = colors.onSurface),
-            shape = RoundedCornerShape(36.dp),
+            shape = RoundedCornerShape(24.dp),
         ) {
           Box(Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (pinnedStatsMessage != null || uptimeText != null) {
                     Surface(
-                        color = WDTTColors.terminalBlue.copy(alpha = if (isDark) 0.18f else 0.12f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.18f else 0.12f),
                         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -174,7 +174,7 @@ fun LogsTab() {
                                     text = pinnedStatsMessage
                                         .removePrefix("[СТАТИСТИКА] ")
                                         .removePrefix("[СТАТИСТИКА]"),
-                                    color = WDTTColors.terminalBlue,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
@@ -196,12 +196,12 @@ fun LogsTab() {
                                     Icon(
                                         Icons.Default.Timer,
                                         contentDescription = null,
-                                        tint = WDTTColors.terminalBlue,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = uptimeText,
-                                        color = WDTTColors.terminalBlue,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 12.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
@@ -212,7 +212,7 @@ fun LogsTab() {
                         }
                     }
                     HorizontalDivider(
-                        color = WDTTColors.terminalBlue.copy(alpha = 0.35f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                         thickness = 1.dp
                     )
                 }
@@ -225,14 +225,14 @@ fun LogsTab() {
                     Column {
                         Surface(
                             modifier = Modifier.fillMaxWidth().height(8.dp),
-                            color = WDTTColors.terminalBlue.copy(alpha = if (isDark) 0.10f else 0.08f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.10f else 0.08f),
                         ) {}
                         ConnectionPipelineCard(
                             state = pipelineState,
                             isDark = isDark,
                         )
                         HorizontalDivider(
-                            color = WDTTColors.terminalBlue.copy(alpha = 0.20f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f),
                             thickness = 1.dp
                         )
                     }
@@ -297,10 +297,10 @@ fun LogsTab() {
 @Composable
 fun LogLine(entry: LogEntry) {
     val color = when {
-        entry.isError -> WDTTColors.terminalRed
-        entry.priority <= 2 -> WDTTColors.terminalGreen
-        entry.priority == 3 -> WDTTColors.terminalBlue
-        else -> WDTTColors.terminalText
+        entry.isError -> MaterialTheme.colorScheme.error
+        entry.priority <= 2 -> MaterialTheme.colorScheme.onSurface
+        entry.priority == 3 -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     var trigger by remember { mutableIntStateOf(0) }
@@ -327,7 +327,7 @@ fun LogLine(entry: LogEntry) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                color = WDTTColors.terminalCounter.copy(alpha = 0.2f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .defaultMinSize(minWidth = 24.dp, minHeight = 24.dp)
@@ -339,7 +339,7 @@ fun LogLine(entry: LogEntry) {
                 ) {
                     Text(
                         text = "${entry.count}",
-                        color = WDTTColors.terminalBlue,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

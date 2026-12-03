@@ -68,7 +68,7 @@ internal fun ConnectionHome(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val orbSize = minOf(330.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
+            val orbSize = minOf(260.dp, maxWidth, (maxHeight - if (running) 140.dp else 55.dp).coerceAtLeast(92.dp))
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -97,7 +97,7 @@ internal fun ConnectionHome(
                     color = if (running || busy) colors.primary else colors.onSurfaceVariant,
                 )
                 ConnectionUptime()
-                if (running) TrafficChart()
+                if (running) TrafficRates()
                 if (running || busy) {
                     val workers by TunnelManager.activeWorkers.collectAsStateWithLifecycle()
                     Text("Воркеров: $workers", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -203,31 +203,13 @@ internal fun BindingDialog(profileId: String, peer: String, initialProvider: Str
     )
 }
 
+/** Скорость без графика, как в MRTT 1.0. */
 @Composable
-private fun TrafficChart() {
+private fun TrafficRates() {
     val samples by TunnelManager.trafficRates.collectAsStateWithLifecycle()
     val (download, upload) = samples.lastOrNull() ?: (0L to 0L)
-    val colors = MaterialTheme.colorScheme
-    val downloadColor = colors.primary
-    val uploadColor = colors.outline
-    val available = samples.maxOfOrNull { maxOf(it.first, it.second) }?.coerceAtLeast(1L) ?: 1L
     Text(
         String.format(Locale.getDefault(), "↓ %.2f   ↑ %.2f Мбит/с", download * 0.000008, upload * 0.000008),
         style = MaterialTheme.typography.bodyMedium,
     )
-    Canvas(Modifier.fillMaxWidth().height(64.dp)) {
-        fun line(uploadLine: Boolean): Path {
-            val path = Path()
-            val step = size.width / 39
-            samples.forEachIndexed { index, sample ->
-                val value = if (uploadLine) sample.second else sample.first
-                val x = size.width - (samples.lastIndex - index) * step
-                val y = size.height - size.height * (value.toDouble() / available).toFloat()
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            return path
-        }
-        drawPath(line(true), uploadColor, style = Stroke(1.5.dp.toPx()))
-        drawPath(line(false), downloadColor, style = Stroke(2.dp.toPx()))
-    }
 }

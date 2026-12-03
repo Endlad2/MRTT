@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-const workersPerGroup = 9
+// 10 потоков на один звонок VK или набор TURN MAX, как у входа через аккаунт в qWDTT.
+const workersPerGroup = 10
 const maxVKHashes = 10
 
 func workerGroupSizes(workers, hashCount, limit int) []int {

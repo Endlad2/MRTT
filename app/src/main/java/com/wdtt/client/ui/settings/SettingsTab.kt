@@ -229,10 +229,11 @@ private fun WorkerControls(workers: Int, limit: Int, enabled: Boolean, onCommit:
         enabled = enabled && limit > 1,
         modifier = Modifier.fillMaxWidth(),
         thumb = {
-            Box(Modifier.size(26.dp).background(fill, CircleShape))
+            Box(Modifier.size(24.dp).background(fill, CircleShape).padding(3.dp)
+                .background(colors.surfaceContainer, CircleShape).padding(3.dp).background(fill, CircleShape))
         },
         track = { state ->
-            Box(Modifier.fillMaxWidth().height(8.dp).drawBehind {
+            Box(Modifier.fillMaxWidth().height(6.dp).drawBehind {
                 val radius = CornerRadius(size.height / 2f)
                 val fraction = if (limit == 1) 1f else ((state.value - 1f) / (limit - 1)).coerceIn(0f, 1f)
                 val width = size.width * fraction

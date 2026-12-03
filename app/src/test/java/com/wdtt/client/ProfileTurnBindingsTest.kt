@@ -7,10 +7,11 @@ class ProfileTurnBindingsTest {
     @Test
     fun vkCreatesOnlyEnoughCallsForSelectedWorkers() {
         assertEquals(1, SettingsStore.vkCallCount(1))
-        assertEquals(1, SettingsStore.vkCallCount(9))
-        assertEquals(2, SettingsStore.vkCallCount(10))
-        assertEquals(10, SettingsStore.vkCallCount(90))
+        assertEquals(1, SettingsStore.vkCallCount(10))
+        assertEquals(2, SettingsStore.vkCallCount(11))
+        assertEquals(9, SettingsStore.vkCallCount(90))
         assertEquals(10, SettingsStore.vkCallCount(100))
+        assertEquals(100, SettingsStore.VK_ACCOUNT_MAX_WORKERS)
     }
 
     @Test
