@@ -246,8 +246,11 @@ type diagReporter struct {
 	run int64
 }
 
+// diagProvider — чьи TURN-серверы проверяются: VK или MAX.
+var diagProvider = "VK"
+
 func (r *diagReporter) step(id string, st diagStepState, text string) {
-	title := diagStepTitles[id]
+	title := strings.ReplaceAll(diagStepTitles[id], "VK", diagProvider)
 	emitDiag(diagEvent{Ev: "step", Run: r.run, Step: id, Title: title, State: st, Text: text})
 	if st == diagRun {
 		return

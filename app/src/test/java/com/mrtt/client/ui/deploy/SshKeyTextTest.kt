@@ -13,7 +13,14 @@ class SshKeyTextTest {
         val file = File(dir, "k-$type-${format ?: "openssh"}-${passphrase.length}")
         val cmd = mutableListOf("ssh-keygen", "-q", "-t", type, "-N", passphrase, "-f", file.path)
         if (format != null) cmd += listOf("-m", format)
-        val ok = runCatching { ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor() == 0 }.getOrDefault(false)
+        file.delete()
+        File(file.path + ".pub").delete()
+        // Ввод закрыт: ssh-keygen ничего не должен спрашивать, иначе тест повиснет.
+        val ok = runCatching {
+            val process = ProcessBuilder(cmd).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(File("/dev/null"))).start()
+            process.inputStream.readBytes()
+            process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
         return if (ok) file.readText() else null
     }
 

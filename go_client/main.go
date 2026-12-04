@@ -251,6 +251,9 @@ func main() {
 		return
 	}
 
+	if (binding != nil && binding.provider == "max") || *personalMAX {
+		diagProvider = "MAX"
+	}
 	if binding != nil {
 		log.Printf("[КЛИЕНТ] Серверная привязка TURN: %s", binding.provider)
 	} else {
