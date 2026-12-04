@@ -775,7 +775,8 @@ private fun PasswordFormSheet(
                     val maxDevices = maxDevicesInput.toIntOrNull()?.takeIf { it > 0 } ?: -1
                     onSubmit(label.trim(), days, maxDevices, accounts, provider, exit, limits)
                 },
-                enabled = !saving && label.isNotBlank() && (isEdit || server == null || accounts.isNotEmpty()),
+                // Без аккаунтов получается обычная ссылка: пользователь войдёт своим аккаунтом или привязку добавят позже.
+                enabled = !saving && label.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (saving) "Создаём…" else if (isEdit) "Сохранить" else "Создать")

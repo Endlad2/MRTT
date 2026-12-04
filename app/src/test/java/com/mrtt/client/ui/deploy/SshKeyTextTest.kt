@@ -1,4 +1,4 @@
-package com.mrtt.client.ui.deploy
+package com.mrtt.client.ui
 
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.KeyPair

@@ -161,7 +161,7 @@ internal fun ProviderAccountFields(
                 preferred, enabled && !busy, onPreferred)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (message.isNotEmpty()) Text(if (!manage && accounts.isEmpty()) "$message Раздел «Управление аккаунтами» находится в «Пользователях»." else message)
+        if (message.isNotEmpty()) Text(if (!manage && accounts.isEmpty()) "На VPS нет привязанных аккаунтов: конфиг будет без серверной привязки, её можно добавить позже. Раздел «Управление аккаунтами» находится в «Пользователях»." else message)
     }
     refreshAccount?.let { (provider, id) ->
         val close: () -> Unit = { refreshAccount = null; revision++ }

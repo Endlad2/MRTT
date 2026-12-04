@@ -1,4 +1,4 @@
-package com.mrtt.client.ui.deploy
+package com.mrtt.client.ui
 
 private val pemBlock = Regex("(-----BEGIN [A-Z0-9 ]+-----)(.*?)(-----END [A-Z0-9 ]+-----)", RegexOption.DOT_MATCHES_ALL)
 
@@ -12,6 +12,6 @@ internal fun normalizePrivateKey(raw: String): String {
     val block = pemBlock.find(text) ?: return text + "\n"
     val body = block.groupValues[2].trim()
     if ('\n' in body || ':' in body) return text + "\n"
-    val base64 = body.split(Regex("\s+")).joinToString("")
+    val base64 = body.split(Regex("\\s+")).joinToString("")
     return block.groupValues[1] + "\n" + base64.chunked(70).joinToString("\n") + "\n" + block.groupValues[3] + "\n"
 }
