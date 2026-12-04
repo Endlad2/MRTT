@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,13 +21,12 @@ var (
 	totalConns           int64
 	natType              string = "Инициализация..."
 	serverStartTime      time.Time
-	lastWGStats          = make(map[string]struct{ rx, tx int64 })
 )
 
 // rawDeviceTraffic — per-device счётчики трафика raw-режима, копятся в
 // памяти atomic'ами на горячем пути (каждый uplink/downlink пакет) и
 // периодически сбрасываются в db.Devices/db.Passwords в statsLoop под
-// dbMutex — так же, как updateTrafficFromWG делает для WireGuard. Прямая
+// dbMutex. Прямая
 // запись в БД на каждый пакет была бы недопустимо дорогой (db-мьютекс на
 // тысячи pps от 380+ клиентов), а глобальные totalBytesFromClient/
 // totalBytesToClient раньше не разбивались по устройствам вообще — Raw-
@@ -73,7 +71,7 @@ func addRawDownlinkBytes(deviceID string, n int64) {
 
 // flushRawDeviceTraffic переносит накопленные с прошлого вызова байты в
 // db.Devices/db.Passwords (вызывающий должен держать dbMutex — см. вызов в
-// statsLoop, тот же паттерн, что updateTrafficFromWG под тем же локом).
+// statsLoop).
 func flushRawDeviceTrafficLocked() {
 	rawDeviceTrafficMu.Lock()
 	if len(rawDeviceTraffic) == 0 {
@@ -99,81 +97,6 @@ func flushRawDeviceTrafficLocked() {
 	}
 }
 
-func updateTrafficFromWG() {
-	if globalWgDev == nil {
-		return
-	}
-	ipcOut, err := globalWgDev.IpcGet()
-	if err != nil {
-		return
-	}
-
-	dbMutex.Lock()
-	defer dbMutex.Unlock()
-
-	var currentPub string
-	var rx, tx int64
-
-	processPeer := func(pub string, currentRx, currentTx int64) {
-		if pub == "" {
-			return
-		}
-		last := lastWGStats[pub]
-		deltaRx := currentRx - last.rx
-		deltaTx := currentTx - last.tx
-		if deltaRx < 0 || deltaTx < 0 {
-			deltaRx = currentRx
-			deltaTx = currentTx
-		}
-		lastWGStats[pub] = struct{ rx, tx int64 }{currentRx, currentTx}
-
-		if deltaRx == 0 && deltaTx == 0 {
-			return
-		}
-
-		var targetDevID string
-		for devID, dev := range db.Devices {
-			h, _ := b64ToHex(dev.PubKey)
-			if h == pub {
-				targetDevID = devID
-				dev.UpBytes += deltaRx
-				dev.DownBytes += deltaTx
-				break
-			}
-		}
-
-		if targetDevID == "" {
-			return
-		}
-
-		dev := db.Devices[targetDevID]
-		entry := generatedOwnerEntryLocked(dev, targetDevID)
-		if entry != nil {
-			entry.UpBytes += deltaRx
-			entry.DownBytes += deltaTx
-		}
-
-		if entry == nil {
-			atomic.AddInt64(&mainPassUp, deltaRx)
-			atomic.AddInt64(&mainPassDown, deltaTx)
-		}
-	}
-
-	for _, line := range strings.Split(ipcOut, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "public_key=") {
-			processPeer(currentPub, rx, tx)
-			currentPub = strings.TrimPrefix(line, "public_key=")
-			rx, tx = 0, 0
-		} else if strings.HasPrefix(line, "rx_bytes=") {
-			fmt.Sscanf(line, "rx_bytes=%d", &rx)
-		} else if strings.HasPrefix(line, "tx_bytes=") {
-			fmt.Sscanf(line, "tx_bytes=%d", &tx)
-		}
-	}
-	processPeer(currentPub, rx, tx)
-}
-
 func statsLoop(ctx context.Context, configDir string) {
 	serverStartTime = time.Now()
 	statsFile := filepath.Join(configDir, "server.log")
@@ -187,7 +110,6 @@ func statsLoop(ctx context.Context, configDir string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			updateTrafficFromWG()
 			fromC := atomic.LoadInt64(&totalBytesFromClient)
 			toC := atomic.LoadInt64(&totalBytesToClient)
 			active := atomic.LoadInt32(&activeConns)

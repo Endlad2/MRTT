@@ -7,7 +7,6 @@ plugins {
 }
 
 android {
-    val legacyUpgrade = providers.gradleProperty("mrttLegacyUpgrade").orNull == "true"
     val targetAbis = providers.gradleProperty("targetAbis")
         .orNull
         ?.split(',')
@@ -16,15 +15,16 @@ android {
         ?.ifEmpty { null }
         ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
-    namespace = "com.wdtt.client"   
+    namespace = "com.mrtt.client"   
     compileSdk = 35
     
     defaultConfig {
-        applicationId = if (legacyUpgrade) "app.mrtt" else "app.mrtt.preview"
+        // Тот же пакет и ключ подписи, что у MRTT 1.0: 1.1 ставится поверх неё.
+        applicationId = "app.mrtt"
         minSdk = 28
         targetSdk = 35
-        versionCode = if (legacyUpgrade) 245 else 43
-        versionName = "1.0-rewrite-preview"
+        versionCode = 250
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -46,11 +46,6 @@ android {
     val localPropertiesFile = rootProject.file("local.properties")
     if (localPropertiesFile.exists()) {
         localProperties.load(localPropertiesFile.inputStream())
-    }
-    if (legacyUpgrade) {
-        require(listOf("KEYSTORE_FILE", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all {
-            !localProperties.getProperty(it).isNullOrBlank()
-        }) { "An in-place MRTT upgrade requires the original release signing configuration." }
     }
 
     signingConfigs {
@@ -81,7 +76,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (legacyUpgrade) applicationIdSuffix = ".migrationtest"
+            applicationIdSuffix = ".debug"
         }
         getByName("release") {
             isMinifyEnabled = true
@@ -101,7 +96,6 @@ android {
                 signingConfig = signingConfigs.getByName("release")
                 println("✅ Signing config applied: ${resolvedFile.absolutePath}")
             } else {
-                check(!legacyUpgrade) { "Original MRTT release keystore was not found." }
                 if (providers.gradleProperty("mrttPreviewSigning").orNull == "true") {
                     signingConfig = signingConfigs.getByName("debug")
                 }
@@ -216,7 +210,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("com.wireguard.android:tunnel:1.0.20230706")
     implementation("com.github.mwiede:jsch:0.2.16")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")

@@ -48,8 +48,8 @@ Desktop.ini
 *.bak
 msg.txt
 *.bat
-wdtt-server
-wg-turn-client
+mrtt-server
+mrtt-client
 .kotlin/
 .keys/
 .gradle-home/

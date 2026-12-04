@@ -1,34 +1,29 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
 # ==============================================================================
-#  WDTT VPN Server — Универсальный установщик для VPS
+#  MRTT Server — установщик для VPS
 #  Поддержка: Debian 11+, Ubuntu 20.04+, CentOS/RHEL/Fedora/AlmaLinux/Rocky
-#  Версия: 3.2  |  Дата: 2026-05-13
-#  NAT:  MASQUERADE через iptables
-#  WG:   порт 56001 (не конфликтует с существующим WG на 51820)
-#  DTLS: порт 56000
+#  Порты: 56000/udp (MRTT), 56002/tcp (панель и выдача TURN), 53/udp (MDTT)
+#  Подсеть клиентов: 10.77.0.0/16 на mrttraw0
 # ==============================================================================
 set -uo pipefail
-readonly UPLOAD_DIR="${WDTT_UPLOAD_DIR:-/tmp}"
+readonly UPLOAD_DIR="${MRTT_UPLOAD_DIR:-/tmp}"
 
-readonly SCRIPT_VERSION="3.2"
-readonly LOG_FILE="/var/log/wdtt-install.log"
-readonly WG_PORT="${WDTT_WG_PORT:-56001}"
-readonly DTLS_PORT="${WDTT_DTLS_PORT:-56000}"
-readonly SSH_PORT="${WDTT_SSH_PORT:-22}"
-readonly ADMIN_PORT="${WDTT_ADMIN_PORT:-56002}"
-# Пусто = выключено. Экспериментальный порт для клиентов без DTLS (RTP-obfs AEAD напрямую).
-readonly DIRECT_PORT="${WDTT_DIRECT_PORT:-}"
-# Пусто = выключено. Экспериментальный порт для raw-IP клиентов без WireGuard (свой TUN/NAT).
-readonly RAW_PORT="${WDTT_RAW_PORT:-}"
-readonly ADMIN_ID="${WDTT_ADMIN_ID:-}"
-readonly DNS_SERVERS="${WDTT_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
+readonly SCRIPT_VERSION="1.1"
+readonly LOG_FILE="/var/log/mrtt-install.log"
+readonly DTLS_PORT="${MRTT_DTLS_PORT:-56000}"
+readonly SSH_PORT="${MRTT_SSH_PORT:-22}"
+readonly ADMIN_PORT="${MRTT_ADMIN_PORT:-56002}"
+# Пусто = выключено. Отдельный UDP-порт для клиентов MRTT.
+readonly RAW_PORT="${MRTT_RAW_PORT:-}"
+readonly DNS_SERVERS="${MRTT_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
 # Домен MDTT для выдачи TURN; пусто — MDTT не ставится.
-readonly DNS_TUNNEL_DOMAIN="${WDTT_DNS_TUNNEL_DOMAIN:-}"
-readonly WDTT_IFACE="wdtt0"
-readonly WDTT_CONFIG_DIR="/etc/wdtt"
-readonly WDTT_ACCESS_DB="passwords.json"
-readonly IPT_COMMENT="WDTT_MANAGED"
-readonly IPT_MIRROR_COMMENT="WDTT_MIRRORED"
+readonly DNS_TUNNEL_DOMAIN="${MRTT_DNS_TUNNEL_DOMAIN:-}"
+readonly MRTT_IFACE="mrttraw0"
+readonly MRTT_CONFIG_DIR="/etc/mrtt"
+readonly MRTT_ACCESS_DB="passwords.json"
+readonly IPT_COMMENT="MRTT_MANAGED"
+readonly IPT_MIRROR_COMMENT="MRTT_MIRRORED"
 
 validate_port() {
     local name="$1" value="$2"
@@ -38,12 +33,6 @@ validate_port() {
     if [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
         die "$name должен быть в диапазоне 1..65535, получено: $value"
     fi
-}
-
-validate_admin_id() {
-    case "$ADMIN_ID" in
-        ''|*[!0-9]*) [ -z "$ADMIN_ID" ] || die "WDTT_ADMIN_ID должен содержать только цифры" ;;
-    esac
 }
 
 validate_dns_servers() {
@@ -78,7 +67,7 @@ log_step()  { echo -e "${C_CYAN}[►]${C_NC} ${C_BOLD}$*${C_NC}" | tee -a "$LOG_
 
 die() { log_error "$*"; exit 1; }
 
-prog() { echo "WDTT_PROGRESS|$1|$2"; }
+prog() { echo "MRTT_PROGRESS|$1|$2"; }
 
 # ─── Проверка root ────────────────────────────────────────────────────────────
 check_root() {
@@ -167,27 +156,24 @@ require_runtime_tools() {
 }
 
 check_install_inputs() {
-    [ -s "$UPLOAD_DIR/wdtt-server" ] || die "Серверный бинарник не загружен. Повторите установку из нового приложения."
-    [ -s "$UPLOAD_DIR/wdtt-admin.token" ] || die "Токен панели не загружен."
-    [ -s "$UPLOAD_DIR/wdtt-main.password" ] || die "Пароль владельца не загружен."
-    if [ -e "$WDTT_CONFIG_DIR/max-accounts" ] || [ -e "$WDTT_CONFIG_DIR/max.key" ]; then
-        [ -d "$WDTT_CONFIG_DIR/max-accounts" ] && [ -s "$WDTT_CONFIG_DIR/max.key" ] &&
-            [ -s "$WDTT_CONFIG_DIR/turn-bindings.json" ] ||
-            die "Для MAX нужны max-accounts, max.key и turn-bindings.json в $WDTT_CONFIG_DIR."
+    [ -s "$UPLOAD_DIR/mrtt-server" ] || die "Серверный бинарник не загружен. Повторите установку из нового приложения."
+    [ -s "$UPLOAD_DIR/mrtt-admin.token" ] || die "Токен панели не загружен."
+    [ -s "$UPLOAD_DIR/mrtt-main.password" ] || die "Пароль владельца не загружен."
+    if [ -e "$MRTT_CONFIG_DIR/max-accounts" ] || [ -e "$MRTT_CONFIG_DIR/max.key" ]; then
+        [ -d "$MRTT_CONFIG_DIR/max-accounts" ] && [ -s "$MRTT_CONFIG_DIR/max.key" ] &&
+            [ -s "$MRTT_CONFIG_DIR/turn-bindings.json" ] ||
+            die "Для MAX нужны max-accounts, max.key и turn-bindings.json в $MRTT_CONFIG_DIR."
     fi
+    # Порты занятой нами же службой (текущей или прежней сборки) не мешают.
     local old_pid
-    old_pid=$(systemctl show --property=MainPID --value wdtt.service 2>/dev/null || true)
-    if systemctl is-active --quiet mrtt.service; then
-        log_warn "На VPS запущен MRTT 1.0. Новое ядро требует отдельной установки. Старый сервис не будет остановлен автоматически."
+    old_pid=$(systemctl show --property=MainPID --value mrtt.service 2>/dev/null || true)
+    is_mrtt10_installed && old_pid=""
+    if is_old_mrtt_build; then
+        old_pid=$(systemctl show --property=MainPID --value wdtt.service 2>/dev/null || true)
     fi
     check_listener udp "$DTLS_PORT" "$old_pid"
-    if [ -f /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf ] &&
-        grep -Eq 'guard wdtt0([[:space:]]|$)' /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf; then
-        die "Сначала отключите прежний каскад. После обновления настройте его для нового MRTT UDP."
-    fi
     check_listener tcp "$DTLS_PORT" "$old_pid"
     check_listener tcp "$ADMIN_PORT" "$old_pid"
-    [ -z "$DIRECT_PORT" ] || check_listener udp "$DIRECT_PORT" "$old_pid"
     [ -z "$RAW_PORT" ] || check_listener udp "$RAW_PORT" "$old_pid"
 }
 
@@ -286,20 +272,11 @@ fw_add_input_udp() {
                 iptables -I INPUT -p udp --dport "$port" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
             ;;
         nft)
-            ensure_nft_wdtt
-            nft add rule inet wdtt input udp dport "$port" accept 2>/dev/null || true
+            ensure_nft_mrtt
+            nft add rule inet mrtt input udp dport "$port" accept 2>/dev/null || true
             ;;
         none) ;;
     esac
-}
-
-fw_restrict_wg_to_loopback() {
-    [ "$FW_BACKEND" = "iptables" ] || return 0
-    iptables -D INPUT -p udp --dport "$WG_PORT" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-    iptables -C INPUT -i lo -p udp --dport "$WG_PORT" -m comment --comment WDTT_WG_INTERNAL -j ACCEPT 2>/dev/null || \
-        iptables -I INPUT -i lo -p udp --dport "$WG_PORT" -m comment --comment WDTT_WG_INTERNAL -j ACCEPT
-    iptables -C INPUT ! -i lo -p udp --dport "$WG_PORT" -m comment --comment WDTT_WG_INTERNAL -j DROP 2>/dev/null || \
-        iptables -I INPUT ! -i lo -p udp --dport "$WG_PORT" -m comment --comment WDTT_WG_INTERNAL -j DROP
 }
 
 fw_add_input_tcp() {
@@ -310,8 +287,8 @@ fw_add_input_tcp() {
                 iptables -I INPUT -p tcp --dport "$port" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
             ;;
         nft)
-            ensure_nft_wdtt
-            nft add rule inet wdtt input tcp dport "$port" accept 2>/dev/null || true
+            ensure_nft_mrtt
+            nft add rule inet mrtt input tcp dport "$port" accept 2>/dev/null || true
             ;;
         none) ;;
     esac
@@ -335,9 +312,9 @@ fw_add_forward() {
                 iptables -I FORWARD -o "$tunnel_iface" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
             ;;
         nft)
-            ensure_nft_wdtt
-            nft add rule inet wdtt forward iifname "$tunnel_iface" accept 2>/dev/null || true
-            nft add rule inet wdtt forward oifname "$tunnel_iface" accept 2>/dev/null || true
+            ensure_nft_mrtt
+            nft add rule inet mrtt forward iifname "$tunnel_iface" accept 2>/dev/null || true
+            nft add rule inet mrtt forward oifname "$tunnel_iface" accept 2>/dev/null || true
             ;;
         none) ;;
     esac
@@ -351,9 +328,9 @@ fw_add_masquerade() {
                 iptables -t nat -A POSTROUTING -s "$subnet" -o "$iface" -m comment --comment "$IPT_COMMENT" -j MASQUERADE 2>/dev/null || true
             ;;
         nft)
-            nft add table ip wdtt 2>/dev/null || true
-            nft add chain ip wdtt postrouting '{ type nat hook postrouting priority 100; }' 2>/dev/null || true
-            nft add rule ip wdtt postrouting ip saddr "$subnet" oifname "$iface" masquerade 2>/dev/null || true
+            nft add table ip mrtt 2>/dev/null || true
+            nft add chain ip mrtt postrouting '{ type nat hook postrouting priority 100; }' 2>/dev/null || true
+            nft add rule ip mrtt postrouting ip saddr "$subnet" oifname "$iface" masquerade 2>/dev/null || true
             ;;
         none) ;;
     esac
@@ -363,17 +340,17 @@ fw_add_mss_clamping() {
     local subnet="$1"
     case "$FW_BACKEND" in
         iptables)
-            # Применяем правило ТОЛЬКО к нашей подсети WDTT
+            # Только для подсети MRTT
             iptables -t mangle -C FORWARD -s "$subnet" -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || \
                 iptables -t mangle -I FORWARD -s "$subnet" -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
             iptables -t mangle -C FORWARD -d "$subnet" -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || \
                 iptables -t mangle -I FORWARD -d "$subnet" -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
             ;;
         nft)
-            nft add table inet wdtt_mangle 2>/dev/null || true
-            nft add chain inet wdtt_mangle forward '{ type filter hook forward priority -150; policy accept; }' 2>/dev/null || true
-            nft add rule inet wdtt_mangle forward ip saddr "$subnet" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
-            nft add rule inet wdtt_mangle forward ip daddr "$subnet" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
+            nft add table inet mrtt_mangle 2>/dev/null || true
+            nft add chain inet mrtt_mangle forward '{ type filter hook forward priority -150; policy accept; }' 2>/dev/null || true
+            nft add rule inet mrtt_mangle forward ip saddr "$subnet" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
+            nft add rule inet mrtt_mangle forward ip daddr "$subnet" tcp flags syn tcp option maxseg size set rt mtu 2>/dev/null || true
             ;;
         none) ;;
     esac
@@ -383,62 +360,137 @@ fw_add_established() {
     return 0
 }
 
-fw_cleanup_wdtt_rules() {
-    local iface="$1"
-    if command -v iptables >/dev/null 2>&1; then
-        for i in {1..5}; do
-            local nat_iface
-            for nat_iface in "$iface" $(ls /sys/class/net 2>/dev/null || true); do
-                [ -n "$nat_iface" ] && iptables -t nat -D POSTROUTING -s 10.66.0.0/16 -o "$nat_iface" -m comment --comment "$IPT_COMMENT" -j MASQUERADE 2>/dev/null || true
+# Удаляет правила iptables с пометкой в цепочке (с конца, чтобы номера не съезжали).
+delete_marked_rules() {
+    local table="$1" chain="$2" marker="$3" numbers number
+    command -v iptables >/dev/null 2>&1 || return 0
+    numbers=$(iptables -t "$table" -S "$chain" 2>/dev/null | awk -v c="$chain" -v m="--comment $marker" '
+        $1 == "-A" && $2 == c { n++; if (index($0, m " ") || substr($0, length($0) - length(m) + 1) == m) hit[++h] = n }
+        END { for (i = h; i >= 1; i--) print hit[i] }') || return 0
+    for number in $numbers; do
+        iptables -t "$table" -D "$chain" "$number" 2>/dev/null || true
+    done
+}
+
+delete_marked_rules_everywhere() {
+    local marker table chain
+    for marker in "$@"; do
+        for table in filter nat mangle; do
+            for chain in INPUT FORWARD PREROUTING POSTROUTING OUTPUT; do
+                delete_marked_rules "$table" "$chain" "$marker"
             done
-            iptables -t mangle -D FORWARD -s 10.66.0.0/16 -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
-            iptables -t mangle -D FORWARD -d 10.66.0.0/16 -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment "$IPT_COMMENT" -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
-            iptables -D INPUT -p udp --dport ${DTLS_PORT} -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D INPUT -p udp --dport ${WG_PORT} -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT 2>/dev/null || true
-            iptables -D INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP 2>/dev/null || true
-            iptables -D INPUT -p tcp --dport ${SSH_PORT} -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D INPUT -p tcp --dport 22 -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D FORWARD -i "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
-            iptables -D FORWARD -o "$WDTT_IFACE" -m comment --comment "$IPT_COMMENT" -j ACCEPT 2>/dev/null || true
         done
+    done
+}
+
+fw_cleanup_mrtt_rules() {
+    delete_marked_rules_everywhere "$IPT_COMMENT" MRTT_RAW_MANAGED "$IPT_MIRROR_COMMENT"
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table ip mrtt 2>/dev/null || true
+        nft delete table inet mrtt 2>/dev/null || true
+        nft delete table inet mrtt_mangle 2>/dev/null || true
+        nft delete table ip mrttraw 2>/dev/null || true
+        nft delete table inet mrttraw_mangle 2>/dev/null || true
     fi
+}
+
+cleanup_config_dir_keep_access_db() {
+    [ -d "$MRTT_CONFIG_DIR" ] || return 0
+    find "$MRTT_CONFIG_DIR" -mindepth 1 -maxdepth 1 ! -name "$MRTT_ACCESS_DB" -exec rm -rf {} + 2>/dev/null || true
+    [ -f "$MRTT_CONFIG_DIR/$MRTT_ACCESS_DB" ] && chmod 600 "$MRTT_CONFIG_DIR/$MRTT_ACCESS_DB" 2>/dev/null || true
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  MRTT SERVER DEPLOYMENT
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Сервер MRTT 1.0: своя служба mrtt (бинарник /usr/local/bin/mrtt) или
+# Docker-контейнер, база /etc/mrtt/mrtt.db.
+is_mrtt10_installed() {
+    [ -e /etc/mrtt/mrtt.db ] && return 0
+    systemctl cat mrtt.service 2>/dev/null | grep -Eq '^ExecStart=.*(/usr/local/bin/mrtt([[:space:]]|$)|/usr/local/lib/mrtt/|docker)' && return 0
+    command -v docker >/dev/null 2>&1 && timeout 5 docker inspect mrtt >/dev/null 2>&1
+}
+
+# Прежние сборки 1.1 ставились службой wdtt с ключом -native-only. Служба
+# wdtt без него — это qWDTT, её не трогаем.
+is_old_mrtt_build() {
+    systemctl cat wdtt.service 2>/dev/null | grep -Eq '^ExecStart=/usr/local/bin/wdtt-server .*-native-only'
+}
+
+backup_dir() {
+    local from="$1" to="$2"
+    [ -d "$from" ] || return 0
+    [ -e "$to" ] && to="${to}-$(date +%Y%m%d%H%M%S)"
+    mv -T -- "$from" "$to" && chmod 0700 "$to" && echo "✓ Данные $from сохранены в $to"
+}
+
+# Заменяет сервер MRTT 1.0: его службы останавливаются, данные переносятся в
+# резервную копию (не удаляются), имена освобождаются для 1.1.
+replace_mrtt10() {
+    is_mrtt10_installed || return 0
+    echo "♻️  Найден сервер MRTT 1.0: заменяю его на 1.1 (данные сохраняются в резервной копии)"
+    local unit
+    if command -v docker >/dev/null 2>&1; then
+        timeout 20 docker rm -f mrtt >/dev/null 2>&1 || true
+    fi
+    for unit in mrtt.service mrtt-cascade.service mrtt-letsencrypt.timer mrtt-letsencrypt.service mrtt-docker-prereq.service; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+        rm -f "/etc/systemd/system/$unit"
+    done
+    rm -rf /etc/systemd/system/mrtt.service.d
+    rm -f /etc/systemd/system/docker.service.requires/mrtt-docker-prereq.service \
+        /etc/systemd/system/docker.service.wants/mrtt-docker-prereq.service /etc/cron.d/mrtt-letsencrypt
+    systemctl daemon-reload
+    ip link del mrtt1 2>/dev/null || true
+    delete_marked_rules_everywhere MRTT_MANAGED MRTT_MIRRORED MRTT_TPROXY MRTT_LOCAL_SOCKS \
+        MRTT_LOCAL_SOCKS_MARK MRTT_SOCKS MRTT_CASCADE_NO_QUIC
+    rm -f /usr/local/bin/mrtt /usr/local/bin/mrtt-cascade /usr/local/lib/mrtt-letsencrypt-renew.sh \
+        /usr/local/bin/hev-socks5-tunnel /usr/local/bin/hev-socks5-server /etc/sysctl.d/99-mrtt-udp-buffers.conf
+    rm -rf /run/mrtt /usr/local/lib/mrtt /var/lib/mrtt /opt/mrtt-certbot
+    backup_dir /etc/mrtt /etc/mrtt-1.0-backup
+    backup_dir /etc/mrtt-cascade /etc/mrtt-cascade-1.0-backup
+}
+
+# Переносит установку прежней сборки (служба wdtt, /etc/wdtt) на имена MRTT.
+migrate_old_build() {
+    is_old_mrtt_build || return 0
+    echo "♻️  Переношу прежнюю установку MRTT на новые имена"
+    systemctl disable --now wdtt.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/wdtt.service
+    if [ -f /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf ]; then
+        install -d -m 0755 /etc/systemd/system/mrtt.service.d
+        mv -f /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf /etc/systemd/system/mrtt.service.d/
+    fi
+    rmdir /etc/systemd/system/wdtt.service.d 2>/dev/null || true
+    systemctl daemon-reload
+    ip link del wdtt0 2>/dev/null || true
+    # Службы wdtt больше нет, поэтому правила с пометками WDTT_* принадлежат ей.
+    delete_marked_rules_everywhere WDTT_MANAGED WDTT_RAW_MANAGED WDTT_WG_INTERNAL WDTT_MIRRORED
     if command -v nft >/dev/null 2>&1; then
         nft delete table ip wdtt 2>/dev/null || true
         nft delete table inet wdtt 2>/dev/null || true
         nft delete table inet wdtt_mangle 2>/dev/null || true
     fi
+    if [ -d /etc/wdtt ] && [ ! -e "$MRTT_CONFIG_DIR" ]; then
+        mv -T /etc/wdtt "$MRTT_CONFIG_DIR"
+    fi
+    rm -f /usr/local/bin/wdtt-server /etc/sysctl.d/99-wdtt.conf
 }
 
-cleanup_config_dir_keep_access_db() {
-    [ -d "$WDTT_CONFIG_DIR" ] || return 0
-    find "$WDTT_CONFIG_DIR" -mindepth 1 -maxdepth 1 ! -name "$WDTT_ACCESS_DB" -exec rm -rf {} + 2>/dev/null || true
-    [ -f "$WDTT_CONFIG_DIR/$WDTT_ACCESS_DB" ] && chmod 600 "$WDTT_CONFIG_DIR/$WDTT_ACCESS_DB" 2>/dev/null || true
-}
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  WDTT VPN SERVER DEPLOYMENT
-# ══════════════════════════════════════════════════════════════════════════════
-
-# ─── Очистка старого WDTT ─────────────────────────────────────────────────────
-wdtt_cleanup() {
+# ─── Очистка прежней установки MRTT ──────────────────────────────────────────
+mrtt_cleanup() {
     prog 0.05 "Очистка..."
-    echo "🧹 Очистка старой установки WDTT..."
+    echo "🧹 Очистка прежней установки MRTT..."
+    replace_mrtt10
+    migrate_old_build
 
-    systemctl unmask wdtt 2>/dev/null || true
-    systemctl stop wdtt 2>/dev/null || true
-    systemctl disable wdtt 2>/dev/null || true
-    rm -f /etc/systemd/system/wdtt.service 2>/dev/null || true
+    systemctl stop mrtt 2>/dev/null || true
+    rm -f /etc/systemd/system/mrtt.service 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
-
-    # Удаляем только собственный интерфейс WDTT.
-    ip link show "$WDTT_IFACE" >/dev/null 2>&1 && ip link del "$WDTT_IFACE" 2>/dev/null || true
-
-    # Удаляем старые правила NAT для WDTT подсети
-    fw_cleanup_wdtt_rules "$(detect_wan_interface)"
-
-    rm -f /usr/local/bin/wdtt-server 2>/dev/null || true
+    ip link show "$MRTT_IFACE" >/dev/null 2>&1 && ip link del "$MRTT_IFACE" 2>/dev/null || true
+    fw_cleanup_mrtt_rules
+    rm -f /usr/local/bin/mrtt-server 2>/dev/null || true
     echo "✓ Очистка завершена (конфигурация и база доступа сохранены)"
 }
 
@@ -449,11 +501,11 @@ setup_sysctl() {
 
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
     mkdir -p /etc/sysctl.d
-    cat > /etc/sysctl.d/99-wdtt.conf << 'SYSEOF'
+    cat > /etc/sysctl.d/99-mrtt.conf << 'SYSEOF'
 net.ipv4.ip_forward = 1
 SYSEOF
 
-    sysctl -p /etc/sysctl.d/99-wdtt.conf >/dev/null 2>&1 || true
+    sysctl -p /etc/sysctl.d/99-mrtt.conf >/dev/null 2>&1 || true
 
     echo "✓ Sysctl настроен"
 }
@@ -468,22 +520,19 @@ setup_nat_and_firewall() {
 
     if [ -z "$iface" ]; then
         log_warn "Не удалось определить WAN-интерфейс!"
-        log_warn "Настройте NAT вручную для подсети 10.66.0.0/16."
+        log_warn "Настройте NAT вручную для подсети 10.77.0.0/16."
         return 0
     fi
 
     log_info "WAN-интерфейс: $iface"
 
-    # === WDTT порты ===
+    # === Порты MRTT ===
     fw_add_input_udp "$DTLS_PORT"   # 56000 — DTLS сервер
     fw_add_input_tcp "$DTLS_PORT"   # 56000 — API (TCP)
     fw_add_input_tcp "$ADMIN_PORT"
     fw_add_input_tcp "$SSH_PORT"    # SSH порт, указанный пользователем в приложении
-    if [ -n "$DIRECT_PORT" ]; then
-        fw_add_input_udp "$DIRECT_PORT"   # -listen-direct: клиенты без DTLS
-    fi
     if [ -n "$RAW_PORT" ]; then
-        fw_add_input_udp "$RAW_PORT"   # -listen-raw: raw-IP клиенты без WireGuard
+        fw_add_input_udp "$RAW_PORT"   # -listen-raw: отдельный порт MRTT
     fi
 
     # === Forward ===
@@ -497,51 +546,46 @@ setup_nat_and_firewall() {
     echo "✓ Порты: ${DTLS_PORT}/udp(MRTT), ${SSH_PORT}/tcp(SSH)"
 }
 
-# ─── Установка бинарника wdtt-server ──────────────────────────────────────────
-setup_wdtt_binary() {
+# ─── Установка бинарника mrtt-server ──────────────────────────────────────────
+setup_mrtt_binary() {
     prog 0.60 "Бинарник..."
-    echo "📦 Установка wdtt-server..."
+    echo "📦 Установка mrtt-server..."
 
-    if [ -f "$UPLOAD_DIR/wdtt-server" ]; then
-        install -m 0755 "$UPLOAD_DIR/wdtt-server" /usr/local/bin/wdtt-server || die "Не удалось установить бинарник"
-        echo "✓ wdtt-server установлен"
-    elif [ -f /usr/local/bin/wdtt-server ]; then
-        echo "✓ wdtt-server уже установлен"
+    if [ -f "$UPLOAD_DIR/mrtt-server" ]; then
+        install -m 0755 "$UPLOAD_DIR/mrtt-server" /usr/local/bin/mrtt-server || die "Не удалось установить бинарник"
+        echo "✓ mrtt-server установлен"
+    elif [ -f /usr/local/bin/mrtt-server ]; then
+        echo "✓ mrtt-server уже установлен"
     else
-        echo "⚠ wdtt-server не найден в /tmp/ — пропускаем"
-        echo "  Загрузите бинарник вручную в /usr/local/bin/wdtt-server"
+        echo "⚠ mrtt-server не найден в /tmp/ — пропускаем"
+        echo "  Загрузите бинарник вручную в /usr/local/bin/mrtt-server"
     fi
 
-    mkdir -p "$WDTT_CONFIG_DIR"
+    mkdir -p "$MRTT_CONFIG_DIR"
 }
 
 setup_admin_tls() {
-    [ -s "$UPLOAD_DIR/wdtt-admin.token" ] || die "Токен защищённой админ-панели не загружен"
-    install -m 0600 "$UPLOAD_DIR/wdtt-admin.token" "$WDTT_CONFIG_DIR/admin.token" || die "Не удалось сохранить токен панели"
-    rm -f "$UPLOAD_DIR/wdtt-admin.token"
-    if [ ! -s "$WDTT_CONFIG_DIR/admin.crt" ] || [ ! -s "$WDTT_CONFIG_DIR/admin.key" ]; then
+    [ -s "$UPLOAD_DIR/mrtt-admin.token" ] || die "Токен защищённой админ-панели не загружен"
+    install -m 0600 "$UPLOAD_DIR/mrtt-admin.token" "$MRTT_CONFIG_DIR/admin.token" || die "Не удалось сохранить токен панели"
+    rm -f "$UPLOAD_DIR/mrtt-admin.token"
+    if [ ! -s "$MRTT_CONFIG_DIR/admin.crt" ] || [ ! -s "$MRTT_CONFIG_DIR/admin.key" ]; then
         openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 3650 \
-            -keyout "$WDTT_CONFIG_DIR/admin.key" \
-            -out "$WDTT_CONFIG_DIR/admin.crt" \
-            -subj "/CN=qwdtt-admin" >/dev/null 2>&1 || die "Не удалось создать TLS-сертификат"
+            -keyout "$MRTT_CONFIG_DIR/admin.key" \
+            -out "$MRTT_CONFIG_DIR/admin.crt" \
+            -subj "/CN=mrtt-admin" >/dev/null 2>&1 || die "Не удалось создать TLS-сертификат"
     fi
-    chmod 0600 "$WDTT_CONFIG_DIR/admin.key" "$WDTT_CONFIG_DIR/admin.crt"
+    chmod 0600 "$MRTT_CONFIG_DIR/admin.key" "$MRTT_CONFIG_DIR/admin.crt"
     local pin
-    pin=$(openssl x509 -in "$WDTT_CONFIG_DIR/admin.crt" -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+    pin=$(openssl x509 -in "$MRTT_CONFIG_DIR/admin.crt" -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
     [ -n "$pin" ] || die "Не удалось получить отпечаток TLS-сертификата"
-    echo "WDTT_ADMIN_PIN|sha256/$pin"
+    echo "MRTT_ADMIN_PIN|sha256/$pin"
 }
 
 setup_server_secrets() {
-    [ -s "$UPLOAD_DIR/wdtt-main.password" ] || die "Пароль владельца не загружен"
-    install -m 0600 "$UPLOAD_DIR/wdtt-main.password" "$WDTT_CONFIG_DIR/main.password" || die "Не удалось сохранить пароль"
-    rm -f "$UPLOAD_DIR/wdtt-main.password"
-    if [ -s "$UPLOAD_DIR/wdtt-bot.token" ]; then
-        install -m 0600 "$UPLOAD_DIR/wdtt-bot.token" "$WDTT_CONFIG_DIR/bot.token" || die "Не удалось сохранить токен бота"
-    else
-        rm -f "$WDTT_CONFIG_DIR/bot.token"
-    fi
-    rm -f "$UPLOAD_DIR/wdtt-bot.token"
+    [ -s "$UPLOAD_DIR/mrtt-main.password" ] || die "Пароль владельца не загружен"
+    install -m 0600 "$UPLOAD_DIR/mrtt-main.password" "$MRTT_CONFIG_DIR/main.password" || die "Не удалось сохранить пароль"
+    rm -f "$UPLOAD_DIR/mrtt-main.password"
+    rm -f "$MRTT_CONFIG_DIR/bot.token"
 }
 
 # ─── MDTT: выдача TURN через DNS (на основе MasterDnsVPN, MIT) ───────────────
@@ -565,18 +609,18 @@ setup_dns_tunnel() {
     prog 0.85 "MDTT..."
     echo "🌐 MDTT: ${DNS_TUNNEL_DOMAIN}"
     if [[ ! "$DNS_TUNNEL_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || [ ${#DNS_TUNNEL_DOMAIN} -gt 120 ]; then
-        echo "WDTT_DNS_ERROR|Некорректный домен MDTT"
+        echo "MRTT_DNS_ERROR|Некорректный домен MDTT"
         return 0
     fi
-    [ -f "$UPLOAD_DIR/mdtt-server" ] || { echo "WDTT_DNS_ERROR|Нет сервера MDTT в установке"; return 0; }
+    [ -f "$UPLOAD_DIR/mdtt-server" ] || { echo "MRTT_DNS_ERROR|Нет сервера MDTT в установке"; return 0; }
     local wan address
     wan=$(detect_wan_interface)
     address=$(ip -4 -o addr show dev "$wan" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
-    [ -n "$address" ] || { echo "WDTT_DNS_ERROR|Не найден IPv4-адрес сервера"; return 0; }
+    [ -n "$address" ] || { echo "MRTT_DNS_ERROR|Не найден IPv4-адрес сервера"; return 0; }
     # Слушаем только внешний адрес: системный резолвер на 127.0.0.53 не трогаем.
     if ss -H -lnu "sport = :53" | awk '{print $4}' | grep -Eq "^(0\.0\.0\.0|\*|\[::\]|${address//./\.}):53$" &&
        ! systemctl is-active --quiet mdtt; then
-        echo "WDTT_DNS_ERROR|Порт 53/udp на ${address} занят другим DNS-сервером"
+        echo "MRTT_DNS_ERROR|Порт 53/udp на ${address} занят другим DNS-сервером"
         return 0
     fi
     install -d -m 0700 /etc/mdtt
@@ -587,7 +631,7 @@ setup_dns_tunnel() {
         (umask 077; openssl rand -hex 16 | tr -d '\n' > /etc/mdtt/encrypt_key.txt)
     fi
     # Смена домена: сервер продолжает отвечать и на прежний, пока клиенты не получат
-    # новый вместе с TURN (wdtt-server читает /etc/mdtt/current).
+    # новый вместе с TURN (mrtt-server читает /etc/mdtt/current).
     local current previous domains
     current=$(cat /etc/mdtt/current 2>/dev/null || true)
     if [ -n "$current" ] && [ "$current" != "$DNS_TUNNEL_DOMAIN" ]; then
@@ -615,7 +659,7 @@ DNSCFG
     cat > /etc/systemd/system/mdtt.service << DNSSVC
 [Unit]
 Description=MDTT: DNS tunnel for MRTT TURN credentials
-After=network-online.target wdtt.service
+After=network-online.target mrtt.service
 Wants=network-online.target
 
 [Service]
@@ -635,25 +679,18 @@ DNSSVC
     systemctl restart mdtt || true
     sleep 2
     if ! systemctl is-active --quiet mdtt; then
-        echo "WDTT_DNS_ERROR|MDTT не запустился: $(journalctl -u mdtt -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)"
+        echo "MRTT_DNS_ERROR|MDTT не запустился: $(journalctl -u mdtt -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)"
         return 0
     fi
     echo "✓ MDTT запущен на ${address}:53/udp"
-    echo "WDTT_DNS_KEY|$(cat /etc/mdtt/encrypt_key.txt)"
-    echo "WDTT_DNS_ADDRESS|${address}"
+    echo "MRTT_DNS_KEY|$(cat /etc/mdtt/encrypt_key.txt)"
+    echo "MRTT_DNS_ADDRESS|${address}"
 }
 
-# ─── Systemd-сервис WDTT ─────────────────────────────────────────────────────
-setup_wdtt_service() {
+# ─── Systemd-сервис MRTT ─────────────────────────────────────────────────────
+setup_mrtt_service() {
     prog 0.75 "Сервис..."
-    echo "🔧 Создание systemd-сервиса WDTT..."
-
-    local direct_exec_arg=""
-    local direct_fw_rule=""
-    if [ -n "$DIRECT_PORT" ]; then
-        direct_exec_arg="-listen-direct 0.0.0.0:${DIRECT_PORT}"
-        direct_fw_rule="iptables -C INPUT -p udp --dport ${DIRECT_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DIRECT_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; "
-    fi
+    echo "🔧 Создание systemd-сервиса MRTT..."
 
     local raw_exec_arg=""
     local raw_fw_rule=""
@@ -662,35 +699,24 @@ setup_wdtt_service() {
         raw_fw_rule="iptables -C INPUT -p udp --dport ${RAW_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${RAW_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; "
     fi
 
-    local bot_exec_arg=""
-    if [ -s "$WDTT_CONFIG_DIR/bot.token" ]; then
-        bot_exec_arg="-bot-token-file ${WDTT_CONFIG_DIR}/bot.token"
-    fi
-
-    local admin_exec_arg=""
-    if [ -n "$ADMIN_ID" ]; then
-        admin_exec_arg="-admin ${ADMIN_ID}"
-    fi
-
     local binding_exec_arg=""
-    if [ -s "$WDTT_CONFIG_DIR/turn-bindings.json" ]; then
-        binding_exec_arg="-turn-bindings ${WDTT_CONFIG_DIR}/turn-bindings.json"
-        if [ -d "$WDTT_CONFIG_DIR/max-accounts" ]; then
-            binding_exec_arg+=" -max-accounts-dir ${WDTT_CONFIG_DIR}/max-accounts -max-key-file ${WDTT_CONFIG_DIR}/max.key"
+    if [ -s "$MRTT_CONFIG_DIR/turn-bindings.json" ]; then
+        binding_exec_arg="-turn-bindings ${MRTT_CONFIG_DIR}/turn-bindings.json"
+        if [ -d "$MRTT_CONFIG_DIR/max-accounts" ]; then
+            binding_exec_arg+=" -max-accounts-dir ${MRTT_CONFIG_DIR}/max-accounts -max-key-file ${MRTT_CONFIG_DIR}/max.key"
         fi
     fi
 
-    cat > /etc/systemd/system/wdtt.service << WDTTSVC
+    cat > /etc/systemd/system/mrtt.service << MRTTSVC
 [Unit]
-Description=WDTT VPN Server
+Description=MRTT Server
 After=network.target network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStartPre=-/usr/bin/env bash -c "ip link show ${WDTT_IFACE} >/dev/null 2>&1 && ip link del ${WDTT_IFACE} 2>/dev/null || true"
-ExecStartPre=-/usr/bin/env bash -c "if command -v iptables >/dev/null 2>&1; then iptables -C INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT 2>/dev/null || iptables -I INPUT -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j ACCEPT; iptables -C INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP 2>/dev/null || iptables -I INPUT ! -i lo -p udp --dport ${WG_PORT} -m comment --comment WDTT_WG_INTERNAL -j DROP; iptables -C INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; ${direct_fw_rule}${raw_fw_rule}fi"
-ExecStart=/usr/local/bin/wdtt-server -native-only -listen 0.0.0.0:${DTLS_PORT} -config-dir ${WDTT_CONFIG_DIR} -password-file ${WDTT_CONFIG_DIR}/main.password ${admin_exec_arg} ${bot_exec_arg} -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${WDTT_CONFIG_DIR}/admin.token -admin-cert ${WDTT_CONFIG_DIR}/admin.crt -admin-key ${WDTT_CONFIG_DIR}/admin.key ${raw_exec_arg} ${binding_exec_arg}
+ExecStartPre=-/usr/bin/env bash -c "if command -v iptables >/dev/null 2>&1; then iptables -C INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; ${raw_fw_rule}fi"
+ExecStart=/usr/local/bin/mrtt-server -listen 0.0.0.0:${DTLS_PORT} -config-dir ${MRTT_CONFIG_DIR} -password-file ${MRTT_CONFIG_DIR}/main.password -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${MRTT_CONFIG_DIR}/admin.token -admin-cert ${MRTT_CONFIG_DIR}/admin.crt -admin-key ${MRTT_CONFIG_DIR}/admin.key ${raw_exec_arg} ${binding_exec_arg}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -698,29 +724,29 @@ UMask=0077
 
 [Install]
 WantedBy=multi-user.target
-WDTTSVC
+MRTTSVC
 
     systemctl daemon-reload
-    systemctl unmask wdtt >/dev/null 2>&1 || true
-    systemctl enable wdtt >/dev/null 2>&1 || true
-    echo "✓ Сервис wdtt.service создан и включён"
+    systemctl unmask mrtt >/dev/null 2>&1 || true
+    systemctl enable mrtt >/dev/null 2>&1 || true
+    echo "✓ Сервис mrtt.service создан и включён"
 }
 
-# ─── Запуск WDTT ─────────────────────────────────────────────────────────────
-start_wdtt() {
+# ─── Запуск MRTT ─────────────────────────────────────────────────────────────
+start_mrtt() {
     prog 0.90 "Запуск..."
-    echo "🚀 Запуск WDTT VPN Server..."
+    echo "🚀 Запуск MRTT Server..."
 
-    if [ ! -f /usr/local/bin/wdtt-server ]; then
-        echo "⚠ wdtt-server не установлен — запуск пропущен"
+    if [ ! -f /usr/local/bin/mrtt-server ]; then
+        echo "⚠ mrtt-server не установлен — запуск пропущен"
         return 0
     fi
 
-    systemctl restart wdtt || die "Не удалось запустить wdtt.service"
+    systemctl restart mrtt || die "Не удалось запустить mrtt.service"
 
     sleep 2
     local status
-    status=$(systemctl is-active wdtt 2>/dev/null || echo "unknown")
+    status=$(systemctl is-active mrtt 2>/dev/null || echo "unknown")
 
     prog 1.0 "Готово!"
 
@@ -729,33 +755,33 @@ start_wdtt() {
 
     if [ "$status" = "active" ]; then
         echo "✅ Деплой успешно завершён!"
-        echo "WDTT_DEPLOY_OK"
+        echo "MRTT_DEPLOY_OK"
         echo "   NAT:  MASQUERADE (стандартный)"
         echo "   DTLS: порт ${DTLS_PORT}"
         echo "   SSH:  порт ${SSH_PORT}"
     else
-        echo "⚠️ Сервис wdtt не запустился. Статус: $status"
+        echo "⚠️ Сервис mrtt не запустился. Статус: $status"
         echo "   Последние логи:"
-        journalctl -u wdtt -n 7 --no-pager 2>/dev/null | sed 's/^/   >> /'
-        echo "WDTT_DEPLOY_SERVICE_FAILED"
+        journalctl -u mrtt -n 7 --no-pager 2>/dev/null | sed 's/^/   >> /'
+        echo "MRTT_DEPLOY_SERVICE_FAILED"
     fi
 
-    echo "   Логи:   journalctl -u wdtt -f"
-    echo "   Статус: systemctl status wdtt"
+    echo "   Логи:   journalctl -u mrtt -f"
+    echo "   Статус: systemctl status mrtt"
     echo "══════════════════════════════════════════════════════════════"
     echo ""
 }
 
 # ─── Команда: uninstall ──────────────────────────────────────────────────────
 do_uninstall() {
-    log_step "Удаление WDTT..."
+    log_step "Удаление MRTT..."
 
-    systemctl stop wdtt 2>/dev/null || true
-    systemctl disable wdtt 2>/dev/null || true
-    rm -f /etc/systemd/system/wdtt.service
+    systemctl stop mrtt 2>/dev/null || true
+    systemctl disable mrtt 2>/dev/null || true
+    rm -f /etc/systemd/system/mrtt.service
     systemctl daemon-reload
 
-    ip link show "$WDTT_IFACE" >/dev/null 2>&1 && ip link del "$WDTT_IFACE" 2>/dev/null || true
+    ip link show "$MRTT_IFACE" >/dev/null 2>&1 && ip link del "$MRTT_IFACE" 2>/dev/null || true
 
     # Выходы каскада принадлежат MRTT и уходят вместе с ним.
     for unit in /etc/systemd/system/mrtt-exit-*.service /etc/systemd/system/mrtt-cascade.service; do
@@ -767,36 +793,36 @@ do_uninstall() {
     rm -rf /etc/mrtt-exit /etc/mrtt-cascade
     systemctl daemon-reload
 
-    fw_cleanup_wdtt_rules "$(detect_wan_interface)"
+    fw_cleanup_mrtt_rules
 
     remove_dns_tunnel
     rm -rf /etc/mdtt
-    rm -f /usr/local/bin/wdtt-server
+    rm -f /usr/local/bin/mrtt-server
     cleanup_config_dir_keep_access_db
-    rm -f /etc/sysctl.d/99-wdtt.conf
+    rm -f /etc/sysctl.d/99-mrtt.conf
     sysctl --system >/dev/null 2>&1 || true
 
-    log_info "WDTT удалён. База доступа сохранена: ${WDTT_CONFIG_DIR}/${WDTT_ACCESS_DB}"
+    log_info "MRTT удалён. База доступа сохранена: ${MRTT_CONFIG_DIR}/${MRTT_ACCESS_DB}"
 }
 
 # ─── Команда: status ─────────────────────────────────────────────────────────
 do_status() {
-    echo "Статус WDTT:"
+    echo "Статус MRTT:"
     echo ""
-    if systemctl is-active wdtt &>/dev/null; then
+    if systemctl is-active mrtt &>/dev/null; then
         log_info "Сервис: АКТИВЕН"
     else
         log_warn "Сервис: НЕ АКТИВЕН"
     fi
-    if [ -f /usr/local/bin/wdtt-server ]; then
+    if [ -f /usr/local/bin/mrtt-server ]; then
         log_info "Бинарник: установлен"
     else
         log_warn "Бинарник: НЕ найден"
     fi
-    if ip link show "$WDTT_IFACE" &>/dev/null; then
-        log_info "WDTT интерфейс ($WDTT_IFACE): активен"
+    if ip link show "$MRTT_IFACE" &>/dev/null; then
+        log_info "Интерфейс MRTT ($MRTT_IFACE): активен"
     else
-        log_warn "WDTT интерфейс ($WDTT_IFACE): не активен"
+        log_warn "Интерфейс MRTT ($MRTT_IFACE): не активен"
     fi
 }
 
@@ -805,28 +831,22 @@ do_status() {
 # ══════════════════════════════════════════════════════════════════════════════
 main() {
     echo "╔══════════════════════════════════════════════════════════════╗"
-    echo "║       WDTT VPN Server — Installer v${SCRIPT_VERSION}                    ║"
-    echo "║       DTLS: ${DTLS_PORT}  |  WG: ${WG_PORT}  |  SSH: ${SSH_PORT}       ║"
+    echo "║       MRTT Server — установщик v${SCRIPT_VERSION}                          ║"
+    echo "║       MRTT: ${DTLS_PORT}  |  SSH: ${SSH_PORT}                              ║"
     echo "╚══════════════════════════════════════════════════════════════╝"
 
     local action="${1:-install}"
     check_root
-    if systemctl cat wdtt.service >/dev/null 2>&1 && ! systemctl cat wdtt.service | grep -Eq '^ExecStart=.*[[:space:]]--?native-only([[:space:]]|$)'; then
-        die "Обнаружена служба qWDTT/WDTT. Установка из приложения не будет её заменять."
-    fi
     if [ "$UPLOAD_DIR" != /tmp ] && { [[ ! "$UPLOAD_DIR" =~ ^/tmp/mrtt-deploy\.[a-zA-Z0-9]{8}$ ]] || [ ! -d "$UPLOAD_DIR" ] || [ -L "$UPLOAD_DIR" ]; }; then
         die "Некорректный временный каталог установки"
     fi
-    exec 9>/run/lock/wdtt-deploy.lock || die "Не удалось создать блокировку установки"
+    exec 9>/run/lock/mrtt-deploy.lock || die "Не удалось создать блокировку установки"
     flock -n 9 || die "На этом сервере уже выполняется установка"
-    trap 'rm -f -- "$UPLOAD_DIR/wdtt-admin.token" "$UPLOAD_DIR/wdtt-main.password" "$UPLOAD_DIR/wdtt-bot.token"' EXIT
-    validate_port "WDTT_DTLS_PORT" "$DTLS_PORT"
-    validate_port "WDTT_WG_PORT" "$WG_PORT"
-    validate_port "WDTT_SSH_PORT" "$SSH_PORT"
-    validate_port "WDTT_ADMIN_PORT" "$ADMIN_PORT"
-    [ -n "$DIRECT_PORT" ] && validate_port "WDTT_DIRECT_PORT" "$DIRECT_PORT"
-    [ -n "$RAW_PORT" ] && validate_port "WDTT_RAW_PORT" "$RAW_PORT"
-    validate_admin_id
+    trap 'rm -f -- "$UPLOAD_DIR/mrtt-admin.token" "$UPLOAD_DIR/mrtt-main.password"' EXIT
+    validate_port "MRTT_DTLS_PORT" "$DTLS_PORT"
+    validate_port "MRTT_SSH_PORT" "$SSH_PORT"
+    validate_port "MRTT_ADMIN_PORT" "$ADMIN_PORT"
+    [ -n "$RAW_PORT" ] && validate_port "MRTT_RAW_PORT" "$RAW_PORT"
     validate_dns_servers
     if [[ "$action" != status && "$action" != --status && "$action" != -s &&
           "$action" != uninstall && "$action" != --uninstall && "$action" != -u ]]; then
@@ -835,7 +855,7 @@ main() {
     fi
 
     mkdir -p "$(dirname "$LOG_FILE")"
-    echo "=== WDTT Installer v${SCRIPT_VERSION} — $(date) ===" >> "$LOG_FILE"
+    echo "=== MRTT Installer v${SCRIPT_VERSION} — $(date) ===" >> "$LOG_FILE"
 
     detect_os
     install_prerequisites
@@ -846,15 +866,15 @@ main() {
         status|--status|-s)       do_status ;;
         uninstall|--uninstall|-u) do_uninstall ;;
         install|--install|-i|*)
-            wdtt_cleanup
+            mrtt_cleanup
             setup_sysctl
             setup_nat_and_firewall
-            setup_wdtt_binary
+            setup_mrtt_binary
             setup_admin_tls
             setup_server_secrets
-            setup_wdtt_service
+            setup_mrtt_service
             setup_dns_tunnel
-            start_wdtt
+            start_mrtt
             ;;
     esac
 }

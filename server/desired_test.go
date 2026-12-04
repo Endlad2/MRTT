@@ -33,7 +33,7 @@ func TestDesiredReloadKeepsLocalBindingsAndRejectsUnsupportedRouting(t *testing.
 	}
 	write(`{"passwords":[{"password":"existing","name":"new label"}]}`)
 	file := desiredFile{path: path}
-	if err := file.reload(nil); err != nil {
+	if err := file.reload(); err != nil {
 		t.Fatal(err)
 	}
 	entry := db.Passwords["existing"]
@@ -44,7 +44,7 @@ func TestDesiredReloadKeepsLocalBindingsAndRejectsUnsupportedRouting(t *testing.
 		t.Fatal("removed password or its old device is still present")
 	}
 	write(`{"passwords":[],"app_routing":{"apps_mode":"only","packages":[]}}`)
-	if err := file.reload(nil); err == nil || db.Passwords["existing"] != entry {
+	if err := file.reload(); err == nil || db.Passwords["existing"] != entry {
 		t.Fatal("unsupported routing must fail without replacing live passwords")
 	}
 }
@@ -90,25 +90,5 @@ func TestDesiredTemplateMergesWithoutDuplicates(t *testing.T) {
 	if err != nil || rule == nil || rule.TemplateDomains || len(rule.Domains) != 3 ||
 		rule.Domains[2] != "third.example.org" {
 		t.Fatalf("unexpected template result: %+v, %v", rule, err)
-	}
-}
-
-func TestManagedWGTunAddressPool(t *testing.T) {
-	oldSubnet, oldCIDR, oldIface, oldDB := managedWGSubnet, wgServerCIDR, wgIfaceName, db
-	t.Cleanup(func() {
-		managedWGSubnet, wgServerCIDR, wgIfaceName, db = oldSubnet, oldCIDR, oldIface, oldDB
-	})
-	if err := configureWGNetwork("mrtt-test", "10.66.80.1/24"); err != nil {
-		t.Fatal(err)
-	}
-	db = &Database{Devices: map[string]*ClientDevice{"device1": {IP: "10.66.80.2"}}}
-	if got := getNextIP(); got != "10.66.80.3" {
-		t.Fatalf("next IP: %s", got)
-	}
-	if err := validateManagedWGDevices(map[string]*ClientDevice{"device2": {IP: "10.66.81.42"}}); err == nil {
-		t.Fatal("IP outside the tunnel pool was accepted")
-	}
-	if err := configureWGNetwork("", "10.66.80.255/24"); err == nil {
-		t.Fatal("broadcast address was accepted")
 	}
 }

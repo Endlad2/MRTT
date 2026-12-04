@@ -394,7 +394,7 @@ func TestDiagnoseClosedPortWithZombieTunnel(t *testing.T) {
 	cfg.Listener = "raw"
 	cfg.TunnelReceiving = func() bool { return false }
 	v := diagnoseQuiet(t, cfg)
-	if v.Code != "port_closed" || !contains(v.Actions, "switch_wg") {
+	if v.Code != "port_closed" {
 		t.Fatalf("verdict %+v", v)
 	}
 	// Даже если данные идут (чужой поток), ответ другого порта важнее.

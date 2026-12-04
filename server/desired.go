@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.zx2c4.com/wireguard/device"
 )
 
 type desiredFile struct {
@@ -61,7 +60,7 @@ func parseDesiredPasswords(data []byte, template []string) (map[string]*Password
 	return passwords, globalRule, nil
 }
 
-func (d *desiredFile) reload(wgDev *device.Device) error {
+func (d *desiredFile) reload() error {
 	const maxDesiredSize = 4 << 20
 	file, err := os.Open(d.path)
 	if err != nil {
@@ -155,26 +154,9 @@ func (d *desiredFile) reload(wgDev *device.Device) error {
 	if err := refreshWrapKeysFromDBLocked(); err != nil {
 		return err
 	}
-	for password, previous := range old.Passwords {
-		entry := passwords[password]
-		if isPasswordExpired(entry) || entry.IsDeactivated {
+	for password := range old.Passwords {
+		if entry := passwords[password]; isPasswordExpired(entry) || entry.IsDeactivated {
 			disconnectCredentialConnections(password)
-			for _, id := range entryDeviceIDs(entry) {
-				if owner, consistent := deviceOwnerIDLocked(id); consistent && owner == wrapKeyID(password) {
-					removePeerFromWG(wgDev, db.Devices[id])
-				}
-			}
-		} else if isPasswordExpired(previous) || previous.IsDeactivated {
-			for _, id := range entryDeviceIDs(entry) {
-				if owner, consistent := deviceOwnerIDLocked(id); consistent && owner == wrapKeyID(password) {
-					upsertPeerInWG(wgDev, db.Devices[id])
-				}
-			}
-		}
-	}
-	for id, dev := range old.Devices {
-		if next.Devices[id] == nil {
-			removePeerFromWG(wgDev, dev)
 		}
 	}
 	d.last = &sum

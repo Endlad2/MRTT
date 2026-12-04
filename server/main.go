@@ -19,32 +19,29 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pion/dtls/v3"
 	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
 	"golang.org/x/sys/unix"
-	"golang.zx2c4.com/wireguard/device"
 )
 
 // ==================== Main ====================
 
 func main() {
 	listen := flag.String("listen", "0.0.0.0:56000", "DTLS адрес")
-	listenDirect := flag.String("listen-direct", "", "адрес для клиентов без DTLS (RTP-obfs AEAD напрямую); пусто = выключено")
-	listenRaw := flag.String("listen-raw", "", "адрес для raw-IP клиентов без WireGuard (свой TUN/NAT); пусто = выключено")
-	nativeOnly := flag.Bool("native-only", false, "DTLS-SRTP и WRAP-SRTP на основном UDP-порту без WireGuard")
+	listenRaw := flag.String("listen-raw", "", "дополнительный адрес для raw-IP клиентов (свой TUN/NAT); пусто = выключено")
+	// MRTT работает только с raw-IP (DTLS-SRTP / WRAP-SRTP), WireGuard вырезан; флаги ниже
+	// принимаются ради уже установленных служб и ничего не меняют.
+	flag.Bool("native-only", true, "совместимость: MRTT всегда работает в этом режиме")
+	flag.String("listen-direct", "", "совместимость: не используется")
+	flag.Int("wg-port", 0, "совместимость: не используется")
 	adminListen := flag.String("admin-listen", "", "HTTPS адрес admin API; пусто = выключено")
 	adminTokenFile := flag.String("admin-token-file", "", "файл токена admin API")
 	adminCert := flag.String("admin-cert", "", "TLS сертификат admin API")
 	adminKey := flag.String("admin-key", "", "TLS ключ admin API")
-	wgPort := flag.Int("wg-port", defaultInternalWGPort, "WireGuard UDP порт")
-	configDir := flag.String("config-dir", "/etc/wdtt", "директория конфигурации")
+	configDir := flag.String("config-dir", "/etc/mrtt", "директория конфигурации")
 	mainPass := flag.String("password", "", "пароль владельца")
 	mainPassFile := flag.String("password-file", "", "файл пароля владельца")
-	adminID := flag.String("admin", "", "Telegram Admin ID")
-	botToken := flag.String("bot-token", "", "Telegram Bot Token")
-	botTokenFile := flag.String("bot-token-file", "", "файл Telegram Bot Token")
 	dnsFlag := flag.String("dns", "8.8.8.8", "DNS серверы для клиентов")
-	iface := flag.String("iface", "", "имя WireGuard TUN (в режиме --instance: mrtt1)")
+	iface := flag.String("iface", "", "имя TUN (в режиме --instance: mrtt1)")
 	tunAddr := flag.String("tun-addr", "", "IPv4-адрес шлюза WireGuard в формате CIDR /24")
 	instance := flag.String("instance", "", "имя экземпляра под управлением панели")
 	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
@@ -67,7 +64,7 @@ func main() {
 	flag.Int("max-passwords", 0, "совместимость с панелью; не ограничивает число паролей")
 	flag.Parse()
 	// The Android owner tools provision these private files on app-managed VPSes.
-	if !*noWeb && *adminListen != "" && *configDir == "/etc/wdtt" && *instance == "" {
+	if !*noWeb && *adminListen != "" && *configDir == "/etc/mrtt" && *instance == "" {
 		if candidate := filepath.Join(*configDir, "turn-bindings.json"); *bindings == "" {
 			if _, err := os.Stat(candidate); err == nil {
 				*bindings = candidate
@@ -183,15 +180,8 @@ func main() {
 			*tunAddr = "10.66.67.1/24"
 		}
 	}
-	configureNetwork := configureWGNetwork
-	if *nativeOnly {
-		configureNetwork = configureRawNetwork
-	}
-	if err := configureNetwork(*iface, *tunAddr); err != nil {
+	if err := configureRawNetwork(*iface, *tunAddr); err != nil {
 		log.Fatalf("[CONFIG] %v", err)
-	}
-	if *listenRaw != "" && wgIfaceName == rawIfaceName {
-		log.Fatal("[CONFIG] имена WireGuard и raw TUN должны различаться")
 	}
 	if err := os.MkdirAll(*configDir, 0700); err != nil {
 		log.Fatalf("[CONFIG] %v", err)
@@ -205,22 +195,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("[CONFIG] network namespace: %v", err)
 	}
-	lockPrefix := filepath.Join("/run/lock", "qwdtt-"+netNS+"-")
-	if !*nativeOnly {
-		ifaceLock, err := lockServerFile(lockPrefix + "tun-" + wgIfaceName)
-		if err != nil {
-			log.Fatalf("[CONFIG] интерфейс %s занят или недоступен: %v", wgIfaceName, err)
-		}
-		defer ifaceLock.Close()
-		if managedWGSubnet.IsValid() {
-			subnetLock, err := lockServerFile(lockPrefix + "subnet-" + managedWGSubnet.Masked().Addr().String())
-			if err != nil {
-				log.Fatalf("[CONFIG] подсеть %s занята или недоступна: %v", managedWGSubnet.Masked(), err)
-			}
-			defer subnetLock.Close()
-		}
-	}
-	if *listenRaw != "" || *nativeOnly {
+	lockPrefix := filepath.Join("/run/lock", "mrtt-"+netNS+"-")
+	{
 		rawLock, err := lockServerFile(lockPrefix + "tun-" + rawIfaceName)
 		if err != nil {
 			log.Fatalf("[CONFIG] raw-интерфейс %s занят или недоступен: %v", rawIfaceName, err)
@@ -232,12 +208,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("[CONFIG] Пароль владельца: %v", err)
 	}
-	botTokenValue, err := loadOptionalSecret(*botToken, *botTokenFile)
-	if err != nil {
-		log.Fatalf("[CONFIG] Telegram Bot Token: %v", err)
-	}
-	if *desired != "" && (!*noWeb || *listenRaw != "" || botTokenValue != "") {
-		log.Fatal("[CONFIG] --desired требует --no-web; несовместим с --listen-raw и Telegram-ботом")
+	if *desired != "" && (!*noWeb || *listenRaw != "") {
+		log.Fatal("[CONFIG] --desired требует --no-web; несовместим с --listen-raw")
 	}
 	if *routingTemplate != "" && *desired == "" {
 		log.Fatal("[CONFIG] --routing-template требует --desired")
@@ -254,7 +226,7 @@ func main() {
 
 	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
 	log.Println("══════════════════════════════════════════")
-	log.Println("   WDTT Server v2 (Multi-User)")
+	log.Println("   MRTT Server")
 	log.Println("══════════════════════════════════════════")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -262,10 +234,9 @@ func main() {
 
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	var wgDev *device.Device
 	defer signal.Stop(sig)
 
-	initDB(*configDir, mainPasswordValue, *adminID, botTokenValue)
+	initDB(*configDir, mainPasswordValue)
 	if *bindings != "" {
 		if err := migrateBindingKeys(*bindings); err != nil {
 			log.Printf("[TURN] Привязки по старым ссылкам не перенесены: %v", err)
@@ -281,14 +252,9 @@ func main() {
 		log.Printf("[DIAG] Ключ диагностики: %v", err)
 	}
 	serverDiag.setPort("dtls", *listen)
-	if *listenDirect != "" {
-		serverDiag.setPort("direct", *listenDirect)
-	}
 	if *listenRaw != "" {
 		serverDiag.setPort("raw", *listenRaw)
 	}
-
-	var keys *wgKeys
 
 	if !noNAT {
 		enableBBR()
@@ -296,24 +262,11 @@ func main() {
 		natType = "настроен оператором"
 	}
 
-	if !*nativeOnly {
-		keys, err = loadOrGenerateKeys(*configDir)
-		if err != nil {
-			log.Fatalf("[WG] Ключи: %v", err)
-		}
-		wgDev, err = startUserspaceWG(keys, *wgPort)
-		if err != nil {
-			log.Fatalf("[WG] Запуск: %v", err)
-		}
-		defer wgDev.Close()
-		syncPersistedPeersToWG(wgDev)
-	}
-	globalWgDev = wgDev
-	if removed := cleanupExpiredPasswords(wgDev); removed > 0 {
+	if removed := cleanupExpiredPasswords(); removed > 0 {
 		log.Printf("[DB] Удалено истёкших паролей при старте: %d", removed)
 	}
 	if *desired != "" {
-		if err := desiredState.reload(wgDev); err != nil {
+		if err := desiredState.reload(); err != nil {
 			log.Fatalf("[DESIRED] %v", err)
 		}
 	}
@@ -330,16 +283,16 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticks:
-				if err := desiredState.reload(wgDev); err != nil {
+				if err := desiredState.reload(); err != nil {
 					log.Printf("[DESIRED] %v", err)
 				}
 			case s := <-sig:
 				if s == syscall.SIGHUP {
 					var err error
 					if *desired != "" {
-						err = desiredState.reload(wgDev)
+						err = desiredState.reload()
 					} else {
-						err = reloadDB(wgDev)
+						err = reloadDB()
 					}
 					if err != nil {
 						log.Printf("[ERR] Ошибка перезагрузки паролей: %v", err)
@@ -362,8 +315,7 @@ func main() {
 	if *desired != "" {
 		expiryInterval = time.Minute
 	}
-	go expiredPasswordJanitor(ctx, wgDev, expiryInterval)
-	go botLoop(botTokenValue, *adminID, wgDev)
+	go expiredPasswordJanitor(ctx, expiryInterval)
 
 	if !*noWeb {
 		go func() {
@@ -438,60 +390,16 @@ func main() {
 
 	context.AfterFunc(ctx, func() { wrapListener.Close() })
 
-	wgEndpoint := fmt.Sprintf("127.0.0.1:%d", *wgPort)
-
-	if *nativeOnly {
-		log.Printf("   MRTT UDP: %s (DTLS-SRTP / WRAP-SRTP)", *listen)
-	} else {
-		log.Printf("   DTLS: %s | WG: %s | NAT: %s", *listen, wgEndpoint, natType)
-	}
+	log.Printf("   MRTT UDP: %s (DTLS-SRTP / WRAP-SRTP)", *listen)
 	log.Printf("   WRAP: password HKDF + RTP AEAD | keys: %d", serverWrapKeys.Count())
 
 	var wg sync.WaitGroup
-
-	// Прямой (без DTLS) листенер — тот же RTP-obfs AEAD, но без второго
-	// слоя шифрования и без DTLS-хендшейка. Отдельный порт ради обратной
-	// совместимости: старые клиенты продолжают ходить через -listen/DTLS,
-	// новые — сюда через -notls в go_client. Включается явно оператором.
-	if *listenDirect != "" && !*nativeOnly {
-		directAddr, err := net.ResolveUDPAddr("udp", *listenDirect)
-		if err != nil {
-			log.Fatalf("[DIRECT] адрес: %v", err)
-		}
-		directWrapListener, err := listenWrapped("direct", directAddr, serverWrapKeys)
-		if err != nil {
-			log.Fatalf("[DIRECT] %v", err)
-		}
-		context.AfterFunc(ctx, func() { directWrapListener.Close() })
-		log.Printf("   DIRECT (no-DTLS): %s", *listenDirect)
-
-		go func() {
-			for {
-				pc, remoteAddr, acceptErr := directWrapListener.Accept()
-				if acceptErr != nil {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-					}
-					continue
-				}
-				wg.Add(1)
-				go func(pc net.PacketConn, addr net.Addr) {
-					defer wg.Done()
-					c := &directConn{pc: pc, addr: addr}
-					defer c.Close()
-					handleConn(ctx, c, wgEndpoint, wgDev, keys)
-				}(pc, remoteAddr)
-			}
-		}()
-	}
 
 	// Raw-IP (без WireGuard) листенер — свой TUN/NAT/подсеть. Полностью
 	// опционально: если флаг не передан, ничего не создаётся и не трогает
 	// существующие WG-пути (56000/-listen-direct).
 	var router *rawRouter
-	if *listenRaw != "" || *nativeOnly {
+	{
 		router, err = newRawRouter()
 		if err != nil {
 			log.Fatalf("[RAW] %v", err)
@@ -502,7 +410,7 @@ func main() {
 			go runExitRules(*configDir)
 		}
 	}
-	if *listenRaw != "" && (!*nativeOnly || *listenRaw != *listen) {
+	if *listenRaw != "" && *listenRaw != *listen {
 		rawAddr, err := net.ResolveUDPAddr("udp", *listenRaw)
 		if err != nil {
 			log.Fatalf("[RAW] адрес: %v", err)
@@ -512,7 +420,7 @@ func main() {
 			log.Fatalf("[RAW] %v", err)
 		}
 		context.AfterFunc(ctx, func() { rawWrapListener.Close() })
-		log.Printf("   RAW (без WireGuard, без DTLS): %s", *listenRaw)
+		log.Printf("   RAW (без DTLS): %s", *listenRaw)
 
 		go func() {
 			for {
@@ -537,42 +445,16 @@ func main() {
 	}
 
 	log.Println("[SERVER] Готов")
-	if *nativeOnly {
-		for {
-			packet, peer, err := wrapListener.Accept()
-			if err != nil {
-				if ctx.Err() != nil {
-					wg.Wait()
-					return
-				}
-				continue
-			}
-			wg.Go(func() { nativeConnection(ctx, packet, peer, cert, router) })
-		}
-	}
-	listener, err := dtls.NewListenerWithOptions(wrapListener, dtls.WithCertificates(cert), dtls.WithExtendedMasterSecret(dtls.RequireExtendedMasterSecret), dtls.WithCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256), dtls.WithConnectionIDGenerator(dtls.RandomCIDGenerator(8)), dtls.WithMTU(1100))
-	if err != nil {
-		log.Fatalf("[DTLS] %v", err)
-	}
-	defer listener.Close()
-
 	for {
-		dtlsConn, err := listener.Accept()
+		packet, peer, err := wrapListener.Accept()
 		if err != nil {
-			select {
-			case <-ctx.Done():
+			if ctx.Err() != nil {
 				wg.Wait()
 				return
-			default:
 			}
 			continue
 		}
-		wg.Add(1)
-		go func(c net.Conn) {
-			defer wg.Done()
-			defer c.Close()
-			handleConn(ctx, c, wgEndpoint, wgDev, keys)
-		}(dtlsConn)
+		wg.Go(func() { nativeConnection(ctx, packet, peer, cert, router) })
 	}
 }
 
@@ -599,26 +481,6 @@ func configureRawNetwork(iface, cidr string) error {
 	rawServerAddr = prefix.Addr().String()
 	rawServerCIDR = prefix.String()
 	rawSubnet = prefix.Masked()
-	return nil
-}
-
-func configureWGNetwork(iface, cidr string) error {
-	if iface != "" {
-		if !ifaceNamePattern.MatchString(iface) {
-			return fmt.Errorf("недопустимое имя интерфейса %q", iface)
-		}
-		wgIfaceName = iface
-	}
-	if cidr == "" {
-		return nil
-	}
-	prefix, err := netip.ParsePrefix(cidr)
-	if err != nil || !prefix.Addr().Is4() || prefix.Bits() != 24 ||
-		prefix.Addr().As4()[3] == 0 || prefix.Addr().As4()[3] == 255 {
-		return fmt.Errorf("--tun-addr: нужен адрес хоста IPv4 в подсети /24")
-	}
-	wgServerCIDR = prefix.String()
-	managedWGSubnet = prefix
 	return nil
 }
 

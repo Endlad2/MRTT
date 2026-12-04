@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -49,15 +48,7 @@ func unbindDevices(entry *PasswordEntry, targetDeviceID string) {
 }
 
 func removeDeviceFromSystem(devID string) {
-	dev, exists := db.Devices[devID]
-	if !exists {
-		return
-	}
 	delete(db.Devices, devID)
-	if globalWgDev != nil {
-		pubHex, _ := b64ToHex(dev.PubKey)
-		globalWgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-	}
 }
 
 var profileChallenges = struct {

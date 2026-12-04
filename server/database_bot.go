@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,32 +10,24 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime/multipart"
-	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/hkdf"
-	"golang.zx2c4.com/wireguard/device"
 )
 
 // ==================== База данных и Бот ====================
 
 type ClientDevice struct {
 	DeviceID  string `json:"device_id"`
-	IP        string `json:"ip"`
-	PrivKey   string `json:"priv_key"`
-	PubKey    string `json:"pub_key"`
 	DownBytes int64  `json:"down_bytes"` // скачано устройством
 	UpBytes   int64  `json:"up_bytes"`   // отдано устройством
 	OwnerID   string `json:"owner_id,omitempty"`
-	// RawIP — адрес в raw-IP (без WireGuard) роутере. Пусто у старых записей —
-	// назначается лениво при первом подключении в raw-режиме.
+	// RawIP — адрес клиента в подсети MRTT. Пусто у старых записей —
+	// назначается при первом подключении.
 	RawIP      string `json:"raw_ip,omitempty"`
 	RawOwnerID string `json:"raw_owner_id,omitempty"`
 }
@@ -288,17 +279,14 @@ var (
 type Database struct {
 	OwnerAppRouting *appRouting               `json:"-"`
 	MainPassword    string                    `json:"-"`
-	AdminID         string                    `json:"-"`
-	BotToken        string                    `json:"-"`
 	Passwords       map[string]*PasswordEntry `json:"passwords"`
 	Devices         map[string]*ClientDevice  `json:"devices"`
 }
 
 var (
-	db          *Database
-	dbMutex     sync.Mutex
-	dbFile      string
-	globalWgDev *device.Device
+	db      *Database
+	dbMutex sync.Mutex
+	dbFile  string
 )
 
 var serverWrapKeys = newWrapKeyStore()
@@ -321,40 +309,8 @@ func generatePassword() (string, error) {
 	return string(b), nil
 }
 
-func passwordEntryLabel(entry *PasswordEntry, pass string, index int) string {
-	if entry != nil {
-		if label := strings.TrimSpace(entry.Label); label != "" {
-			return label
-		}
-	}
-	if len(pass) >= 4 {
-		return fmt.Sprintf("Доступ …%s", pass[len(pass)-4:])
-	}
-	return fmt.Sprintf("Доступ #%d", index)
-}
-
 func nextPasswordLabel() string {
 	return fmt.Sprintf("Доступ %d", len(db.Passwords)+1)
-}
-
-var publicIP string = ""
-
-func getPublicIP() string {
-	if publicIP != "" {
-		return publicIP
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("https://api.ipify.org")
-	if err != nil {
-		return "YOUR_SERVER_IP"
-	}
-	defer resp.Body.Close()
-	ipBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "YOUR_SERVER_IP"
-	}
-	publicIP = string(bytes.TrimSpace(ipBytes))
-	return publicIP
 }
 
 type wrapKeyEntry struct {
@@ -515,7 +471,7 @@ func refreshWrapKeysFromDBLocked() error {
 	return serverWrapKeys.SetPasswords(db.MainPassword, passwords)
 }
 
-func reloadDB(wgDev *device.Device) error {
+func reloadDB() error {
 	dbMutex.Lock()
 	defer dbMutex.Unlock()
 
@@ -533,30 +489,13 @@ func reloadDB(wgDev *device.Device) error {
 	if err := json.Unmarshal(data, newDB); err != nil {
 		return fmt.Errorf("parse db json: %w", err)
 	}
-	if err := validateManagedWGDevices(newDB.Devices); err != nil {
-		return err
-	}
 
 	newDB.MainPassword = oldDB.MainPassword
-	newDB.AdminID = oldDB.AdminID
-	newDB.BotToken = oldDB.BotToken
 
 	db = newDB
 
 	// Очищаем истёкшие
-	cleanupExpiredPasswordsLocked(wgDev)
-
-	// Находим удаленные устройства и удаляем их из WireGuard
-	for devID, oldDev := range oldDB.Devices {
-		if _, exists := db.Devices[devID]; !exists {
-			removePeerFromWG(wgDev, oldDev)
-		}
-	}
-
-	// Синхронизируем новые/оставшиеся устройства с WireGuard
-	for _, dev := range db.Devices {
-		upsertPeerInWG(wgDev, dev)
-	}
+	cleanupExpiredPasswordsLocked()
 
 	// Обновляем криптографические WRAP-ключи в памяти
 	if err := refreshWrapKeysFromDBLocked(); err != nil {
@@ -566,7 +505,7 @@ func reloadDB(wgDev *device.Device) error {
 	return nil
 }
 
-func initDB(dir, mainPass, adminID, botToken string) {
+func initDB(dir, mainPass string) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		log.Fatalf("[DB] Не удалось создать каталог: %v", err)
 	}
@@ -592,12 +531,7 @@ func initDB(dir, mainPass, adminID, botToken string) {
 	if db.Devices == nil {
 		db.Devices = make(map[string]*ClientDevice)
 	}
-	if err := validateManagedWGDevices(db.Devices); err != nil {
-		log.Fatalf("[DB] %v", err)
-	}
 	db.MainPassword = mainPass
-	db.AdminID = adminID
-	db.BotToken = botToken
 	if err := saveDB(); err != nil {
 		log.Fatalf("[DB] Не удалось сохранить базу: %v", err)
 	}
@@ -660,59 +594,6 @@ func isPasswordExpired(entry *PasswordEntry) bool {
 	return time.Now().Unix() > entry.ExpiresAt
 }
 
-func getNextIP() string {
-	used := make(map[string]bool)
-	for _, dev := range db.Devices {
-		used[dev.IP] = true
-	}
-	if managedWGSubnet.IsValid() {
-		subnet := managedWGSubnet.Masked()
-		for ip := subnet.Addr().Next(); subnet.Contains(ip) && ip.As4()[3] != 255; ip = ip.Next() {
-			if ip != managedWGSubnet.Addr() && !used[ip.String()] {
-				return ip.String()
-			}
-		}
-		return ""
-	}
-	for b3 := 0; b3 <= 255; b3++ {
-		for b4 := 1; b4 <= 254; b4++ {
-			ip := fmt.Sprintf("10.66.%d.%d", b3, b4)
-			if ip == "10.66.66.1" {
-				continue
-			}
-			if !used[ip] {
-				return ip
-			}
-		}
-	}
-	return ""
-}
-
-func validateManagedWGDevices(devices map[string]*ClientDevice) error {
-	if !managedWGSubnet.IsValid() {
-		return nil
-	}
-	addresses := make(map[netip.Addr]bool)
-	for _, dev := range devices {
-		if dev == nil {
-			return errors.New("пустая запись устройства")
-		}
-		if dev.IP == "" {
-			continue
-		}
-		ip, err := netip.ParseAddr(dev.IP)
-		if err != nil || !managedWGSubnet.Contains(ip) || ip == managedWGSubnet.Addr() ||
-			ip.As4()[3] == 0 || ip.As4()[3] == 255 {
-			return errors.New("база содержит адрес устройства вне пула --tun-addr")
-		}
-		if addresses[ip] {
-			return errors.New("одно значение IP назначено нескольким устройствам")
-		}
-		addresses[ip] = true
-	}
-	return nil
-}
-
 var rawSubnet = netip.MustParsePrefix(rawServerCIDR).Masked()
 
 func isRawClientIP(value string) bool {
@@ -740,598 +621,7 @@ func getNextRawIP() string {
 	return ""
 }
 
-func botLoop(token string, adminIDstr string, wgDev *device.Device) {
-	if token == "" || adminIDstr == "" {
-		return
-	}
-	adminID, _ := strconv.ParseInt(adminIDstr, 10, 64)
-	if adminID == 0 {
-		return
-	}
-
-	// Устанавливаем команды для синей кнопки Menu
-	go func() {
-		cmds := `{"commands":[{"command":"new","description":"Создать временный пароль"},{"command":"list","description":"Управление доступами"}]}`
-		resp, err := http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/setMyCommands", token), "application/json", strings.NewReader(cmds))
-		if err == nil {
-			resp.Body.Close()
-		}
-	}()
-
-	offset := 0
-	client := &http.Client{Timeout: 65 * time.Second}
-
-	// Состояние ожидания ввода
-	var waitingForDays bool
-	var waitingForPorts bool
-	var waitingForHash bool
-	var targetPassword string
-
-	var tempDays int
-	var tempMaxDevs int
-	var tempPorts string // "dtls,wg,tun"
-
-	for {
-		url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=60&offset=%d", token, offset)
-		resp, err := client.Get(url)
-		if err != nil {
-			time.Sleep(2 * time.Second)
-			continue
-		}
-
-		var res struct {
-			Ok     bool `json:"ok"`
-			Result []struct {
-				UpdateID int `json:"update_id"`
-				Message  *struct {
-					Chat struct {
-						ID int64 `json:"id"`
-					} `json:"chat"`
-					Text string `json:"text"`
-				} `json:"message"`
-				CallbackQuery *struct {
-					ID      string `json:"id"`
-					Data    string `json:"data"`
-					Message struct {
-						MessageID int `json:"message_id"`
-						Chat      struct {
-							ID int64 `json:"id"`
-						} `json:"chat"`
-					} `json:"message"`
-				} `json:"callback_query"`
-			} `json:"result"`
-		}
-
-		err = json.NewDecoder(resp.Body).Decode(&res)
-		resp.Body.Close()
-		if err != nil {
-			time.Sleep(2 * time.Second)
-			continue
-		}
-
-		for _, u := range res.Result {
-			offset = u.UpdateID + 1
-
-			// ═══ Callback кнопки ═══
-			if u.CallbackQuery != nil && u.CallbackQuery.Message.Chat.ID == adminID {
-				data := u.CallbackQuery.Data
-				answerCallback(token, u.CallbackQuery.ID)
-
-				if strings.HasPrefix(data, "viewpass_") {
-					// Просмотр деталей пароля
-					pass := strings.TrimPrefix(data, "viewpass_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if !exists || entry == nil {
-						dbMutex.Unlock()
-						sendTelegram(token, adminID, "❌ Пароль не найден", nil)
-						continue
-					}
-					txt := fmt.Sprintf("👤 *Имя:* %s\n🔑 *Пароль:* `%s`\n", passwordEntryLabel(entry, pass, 0), pass)
-					if entry.VkHash != "" {
-						ports := entry.Ports
-						if ports == "" {
-							ports = "56000,56001,9000"
-						}
-						pts := strings.Split(ports, ",")
-						srvIP := getPublicIP()
-						link := fmt.Sprintf("wdtt://%s:%s:%s:%s:%s:%s", srvIP, pts[0], pts[1], pts[2], pass, entry.VkHash)
-						qwdttLink := buildQwdttLink(passwordEntryLabel(entry, pass, 0), srvIP, entry.VkHash, pass)
-						txt += fmt.Sprintf("🔗 *Ссылка qWDTT:* `%s`\n", qwdttLink)
-						txt += fmt.Sprintf("🔗 *Legacy ссылка:* `%s`\n", link)
-					}
-					if entry.IsDeactivated {
-						txt += "🔴 Статус: *ДЕАКТИВИРОВАН*\n"
-					} else {
-						txt += "🟢 Статус: *АКТИВЕН*\n"
-					}
-
-					if entry.ExpiresAt > 0 {
-						expireTime := time.Unix(entry.ExpiresAt, 0)
-						remaining := time.Until(expireTime)
-						if remaining > 0 {
-							txt += fmt.Sprintf("⏰ Истекает: %s (через %dd)\n", expireTime.Format("02.01.2006"), int(remaining.Hours()/24))
-						} else {
-							txt += "⏰ *ИСТЁК* ❌\n"
-						}
-					} else {
-						txt += "⏰ Бессрочный ♾\n"
-					}
-
-					txt += fmt.Sprintf("\n📊 *Трафик:*\n• Скачано: %.2f MB\n• Отдано: %.2f MB\n", float64(entry.DownBytes)/(1024*1024), float64(entry.UpBytes)/(1024*1024))
-
-					limit := entry.MaxDevices
-					if limit <= 0 {
-						limit = 1
-					}
-					boundCount := len(entry.DeviceIDs)
-					if boundCount == 0 && entry.DeviceID != "" {
-						boundCount = 1
-					}
-
-					txt += fmt.Sprintf("\n📱 *Привязанные устройства* (%d/%d):\n", boundCount, limit)
-					hasDevices := false
-
-					// Legacy
-					if entry.DeviceID != "" && len(entry.DeviceIDs) == 0 {
-						hasDevices = true
-						dev, devExists := db.Devices[entry.DeviceID]
-						if devExists {
-							txt += fmt.Sprintf("• ID: `%s`\n  IP: `%s`\n  📊 ↑%.1f MB / ↓%.1f MB\n", entry.DeviceID, dev.IP, float64(dev.UpBytes)/(1024*1024), float64(dev.DownBytes)/(1024*1024))
-						} else {
-							txt += fmt.Sprintf("• ID: `%s` (удалено)\n", entry.DeviceID)
-						}
-					}
-
-					// Array
-					for i, id := range entry.DeviceIDs {
-						hasDevices = true
-						dev, devExists := db.Devices[id]
-						if devExists {
-							txt += fmt.Sprintf("• [%d] ID: `%s`\n  IP: `%s`\n  📊 ↑%.1f MB / ↓%.1f MB\n", i+1, id, dev.IP, float64(dev.UpBytes)/(1024*1024), float64(dev.DownBytes)/(1024*1024))
-						} else {
-							txt += fmt.Sprintf("• [%d] ID: `%s` (удалено)\n", i+1, id)
-						}
-					}
-
-					var kb []map[string]interface{}
-					kb = append(kb, map[string]interface{}{
-						"text":          "📂 Получить .conf файл",
-						"callback_data": "getfile_" + pass,
-					})
-					if !hasDevices {
-						txt += "_Ожидает первого подключения..._\n"
-					} else {
-						kb = append(kb, map[string]interface{}{
-							"text":          "🗑 Отвязать ВСЕ устройства",
-							"callback_data": "unbind_" + pass,
-						})
-					}
-
-					dbMutex.Unlock()
-					if entry.IsDeactivated {
-						kb = append(kb, map[string]interface{}{
-							"text":          "✅ Активировать",
-							"callback_data": "react_" + pass,
-						})
-					} else {
-						kb = append(kb, map[string]interface{}{
-							"text":          "⏸ Деактивировать",
-							"callback_data": "deact_" + pass,
-						})
-					}
-					kb = append(kb, map[string]interface{}{
-						"text":          "❌ Удалить пароль",
-						"callback_data": "delpass_" + pass,
-					})
-					kb = append(kb, map[string]interface{}{
-						"text":          "◀️ Назад к списку",
-						"callback_data": "backlist",
-					})
-					var keyboard [][]map[string]interface{}
-					for _, btn := range kb {
-						keyboard = append(keyboard, []map[string]interface{}{btn})
-					}
-					sendTelegram(token, adminID, txt, map[string]interface{}{"inline_keyboard": keyboard})
-
-				} else if strings.HasPrefix(data, "deact_") {
-					pass := strings.TrimPrefix(data, "deact_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if exists && entry != nil {
-						entry.IsDeactivated = true
-						disconnectCredentialConnections(pass)
-						serverWrapKeys.RemovePassword(pass)
-						// Отключаем активные устройства от WG
-						if entry.DeviceID != "" {
-							dev, devExists := db.Devices[entry.DeviceID]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-							}
-						}
-						for _, id := range entry.DeviceIDs {
-							dev, devExists := db.Devices[id]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-							}
-						}
-						saveDB()
-					}
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("⏸ Пароль `%s` деактивирован", pass), nil)
-
-				} else if strings.HasPrefix(data, "react_") {
-					pass := strings.TrimPrefix(data, "react_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if exists && entry != nil {
-						if err := serverWrapKeys.AddPassword(pass); err == nil {
-							entry.IsDeactivated = false
-							saveDB()
-						}
-					}
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("✅ Пароль `%s` активирован", pass), nil)
-
-				} else if data == "mainlink" {
-					targetPassword = "main"
-					var keyboard [][]map[string]interface{}
-					keyboard = append(keyboard, []map[string]interface{}{
-						{"text": "Да", "callback_data": "ports_def"},
-						{"text": "Нет", "callback_data": "ports_custom"},
-					})
-					sendTelegram(token, adminID, "⚙️ Использовать стандартные порты для главного пароля (56000, 56001, 9000)?", map[string]interface{}{"inline_keyboard": keyboard})
-
-				} else if data == "ports_def" {
-					tempPorts = "56000,56001,9000"
-					waitingForHash = true
-					sendTelegram(token, adminID, "🔑 Укажите VK хеш (или несколько через запятую):", nil)
-
-				} else if data == "ports_custom" {
-					waitingForPorts = true
-					sendTelegram(token, adminID, "⚙️ Укажите через запятую 3 порта (DTLS,WG,TUN):\nНапример: 56000,56001,9000", nil)
-
-				} else if strings.HasPrefix(data, "getfile_") {
-					pass := strings.TrimPrefix(data, "getfile_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if exists && entry != nil {
-						srvIP := getPublicIP()
-						configJSON := buildQwdttConf(passwordEntryLabel(entry, pass, 0), srvIP, entry.VkHash, pass)
-						dbMutex.Unlock()
-
-						fileName := fmt.Sprintf("qwdtt_%s.conf", pass)
-						sendTelegramFile(token, adminID, fileName, configJSON)
-					} else {
-						dbMutex.Unlock()
-						sendTelegram(token, adminID, "❌ Пароль не найден", nil)
-					}
-
-				} else if strings.HasPrefix(data, "unbind_") {
-					pass := strings.TrimPrefix(data, "unbind_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if exists && entry != nil {
-						disconnectCredentialConnections(pass)
-						// Удаляем все привязанные устройства из WG и из хранилища
-						if entry.DeviceID != "" {
-							dev, devExists := db.Devices[entry.DeviceID]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-								delete(db.Devices, entry.DeviceID)
-							}
-							entry.DeviceID = ""
-						}
-						for _, id := range entry.DeviceIDs {
-							dev, devExists := db.Devices[id]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-								delete(db.Devices, id)
-							}
-						}
-						entry.DeviceIDs = nil
-						saveDB()
-					}
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("✅ Все устройства отвязаны от пароля `%s`", pass), nil)
-
-				} else if strings.HasPrefix(data, "delpass_") {
-					pass := strings.TrimPrefix(data, "delpass_")
-					dbMutex.Lock()
-					entry, exists := db.Passwords[pass]
-					if exists && entry != nil {
-						if entry.DeviceID != "" {
-							dev, devExists := db.Devices[entry.DeviceID]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-								delete(db.Devices, entry.DeviceID)
-							}
-						}
-						for _, id := range entry.DeviceIDs {
-							dev, devExists := db.Devices[id]
-							if devExists {
-								pubHex, _ := b64ToHex(dev.PubKey)
-								wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-								delete(db.Devices, id)
-							}
-						}
-					}
-					delete(db.Passwords, pass)
-					disconnectCredentialConnections(pass)
-					serverWrapKeys.RemovePassword(pass)
-					saveDB()
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("✅ Пароль `%s` и его устройства удалены", pass), nil)
-
-				} else if strings.HasPrefix(data, "deldev_") {
-					devID := strings.TrimPrefix(data, "deldev_")
-					dbMutex.Lock()
-					dev, exists := db.Devices[devID]
-					if exists {
-						delete(db.Devices, devID)
-						pubHex, _ := b64ToHex(dev.PubKey)
-						wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-						// Очищаем привязку из пароля
-						for _, entry := range db.Passwords {
-							if entry != nil {
-								if entry.DeviceID == devID {
-									entry.DeviceID = ""
-								}
-								newIDs := []string{}
-								for _, id := range entry.DeviceIDs {
-									if id != devID {
-										newIDs = append(newIDs, id)
-									}
-								}
-								entry.DeviceIDs = newIDs
-							}
-						}
-						saveDB()
-					}
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("✅ Устройство `%s` удалено", devID), nil)
-
-				} else if data == "backlist" {
-					sendPasswordList(token, adminID, wgDev)
-				}
-			}
-
-			// ═══ Текстовые команды ═══
-			msg := u.Message
-			if msg == nil || msg.Chat.ID != adminID {
-				continue
-			}
-
-			cmd := strings.TrimSpace(msg.Text)
-
-			// Обработка ввода количества дней
-			if waitingForDays {
-				waitingForDays = false
-				parts := strings.Fields(cmd)
-				if len(parts) == 0 {
-					sendTelegram(token, adminID, "❌ Неверное значение. Укажите число от 1 до 365, или отправьте /new заново.", nil)
-					continue
-				}
-				days, parseErr := strconv.Atoi(parts[0])
-				if parseErr != nil || days < 1 || days > 365 {
-					sendTelegram(token, adminID, "❌ Неверное значение. Укажите число от 1 до 365, или отправьте /new заново.", nil)
-					continue
-				}
-
-				maxDevs := 1
-				if len(parts) > 1 {
-					if devs, err := strconv.Atoi(parts[1]); err == nil && devs >= 1 {
-						maxDevs = devs
-					}
-				}
-
-				tempDays = days
-				tempMaxDevs = maxDevs
-
-				var keyboard [][]map[string]interface{}
-				keyboard = append(keyboard, []map[string]interface{}{
-					{"text": "Да", "callback_data": "ports_def"},
-					{"text": "Нет", "callback_data": "ports_custom"},
-				})
-				sendTelegram(token, adminID, "⚙️ Использовать стандартные порты (56000, 56001, 9000)?", map[string]interface{}{"inline_keyboard": keyboard})
-				continue
-			}
-
-			if waitingForPorts {
-				parts := strings.Split(cmd, ",")
-				if len(parts) != 3 {
-					sendTelegram(token, adminID, "❌ Неверный формат. Укажите 3 порта через запятую (например: 56000,56001,9000):", nil)
-					continue
-				}
-				p1 := strings.TrimSpace(parts[0])
-				p2 := strings.TrimSpace(parts[1])
-				p3 := strings.TrimSpace(parts[2])
-
-				if _, err := strconv.Atoi(p1); err != nil {
-					sendTelegram(token, adminID, "❌ Неверный порт. Повторите ввод:", nil)
-					continue
-				}
-				if _, err := strconv.Atoi(p2); err != nil {
-					sendTelegram(token, adminID, "❌ Неверный порт. Повторите ввод:", nil)
-					continue
-				}
-				if _, err := strconv.Atoi(p3); err != nil {
-					sendTelegram(token, adminID, "❌ Неверный порт. Повторите ввод:", nil)
-					continue
-				}
-
-				waitingForPorts = false
-				tempPorts = fmt.Sprintf("%s,%s,%s", p1, p2, p3)
-				waitingForHash = true
-				sendTelegram(token, adminID, "🔑 Укажите VK хеш (или несколько через запятую):", nil)
-				continue
-			}
-
-			if waitingForHash {
-				hash := strings.ReplaceAll(cmd, " ", "")
-				if strings.Contains(hash, "http") || strings.Contains(hash, "/") {
-					sendTelegram(token, adminID, "❌ Пожалуйста, отправьте только хеш (или несколько хешей через запятую). Ссылки не поддерживаются.", nil)
-					continue
-				}
-				if hash == "" {
-					sendTelegram(token, adminID, "❌ Хеш не должен быть пустым.", nil)
-					continue
-				}
-				waitingForHash = false
-
-				if targetPassword == "main" {
-					targetPassword = ""
-					srvIP := getPublicIP()
-					pts := strings.Split(tempPorts, ",")
-					link := fmt.Sprintf("wdtt://%s:%s:%s:%s:%s:%s", srvIP, pts[0], pts[1], pts[2], db.MainPassword, hash)
-
-					mainName := fmt.Sprintf("qWDTT - Main (%s)", srvIP)
-					qwdttLink := buildQwdttLink(mainName, srvIP, hash, db.MainPassword)
-
-					msgText := fmt.Sprintf("🔗 *Ссылка для главного пароля:*\n`%s`\n\n🔗 *Быстрая ссылка qWDTT:* `%s`", link, qwdttLink)
-					sendTelegram(token, adminID, msgText, nil)
-
-					configJSON := buildQwdttConf(mainName, srvIP, hash, db.MainPassword)
-					fileName := fmt.Sprintf("qwdtt_main_%s.conf", srvIP)
-					sendTelegramFile(token, adminID, fileName, configJSON)
-					continue
-				}
-
-				dbMutex.Lock()
-				if cleanupExpiredPasswordsLocked(wgDev) > 0 {
-					saveDB()
-				}
-				if len(db.Passwords) >= maxGeneratedPasswords {
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("❌ Лимит паролей: максимум %d активных. Удалите ненужный пароль через /list.", maxGeneratedPasswords), nil)
-					continue
-				}
-				newPass := ""
-				for i := 0; i < 10; i++ {
-					candidate, generateErr := generatePassword()
-					if generateErr != nil {
-						break
-					}
-					if _, exists := db.Passwords[candidate]; !exists {
-						newPass = candidate
-						break
-					}
-				}
-				if newPass == "" {
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, "❌ Не удалось создать уникальный пароль. Повторите /new.", nil)
-					continue
-				}
-				if err := serverWrapKeys.AddPassword(newPass); err != nil {
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, "❌ Не удалось создать WRAP-ключ для пароля. Повторите /new.", nil)
-					continue
-				}
-				expiresAt := time.Now().Add(time.Duration(tempDays) * 24 * time.Hour).Unix()
-				newLabel := nextPasswordLabel()
-				db.Passwords[newPass] = &PasswordEntry{
-					Label:      newLabel,
-					ExpiresAt:  expiresAt,
-					MaxDevices: tempMaxDevs,
-					VkHash:     hash,
-					Ports:      tempPorts,
-				}
-				saveDB()
-				dbMutex.Unlock()
-
-				expDate := time.Unix(expiresAt, 0).Format("02.01.2006")
-				srvIP := getPublicIP()
-				pts := strings.Split(tempPorts, ",")
-				link := fmt.Sprintf("wdtt://%s:%s:%s:%s:%s:%s", srvIP, pts[0], pts[1], pts[2], newPass, hash)
-
-				qwdttLink := buildQwdttLink(newLabel, srvIP, hash, newPass)
-
-				msgText := fmt.Sprintf("👤 Имя: *%s*\n🔑 Новый пароль:\n`%s`\n\n⏰ Действует %d дн. (до %s)\n📱 Лимит: %d устройств\nОжидает первого подключения\n\n🔗 *Быстрая ссылка qWDTT:* `%s`\n\n🔗 *Legacy ссылка:* `%s`", newLabel, newPass, tempDays, expDate, tempMaxDevs, qwdttLink, link)
-				sendTelegram(token, adminID, msgText, nil)
-
-				configJSON := buildQwdttConf(newLabel, srvIP, hash, newPass)
-				fileName := fmt.Sprintf("qwdtt_%s.conf", newPass)
-				sendTelegramFile(token, adminID, fileName, configJSON)
-				continue
-			}
-
-			if cmd == "/start" || cmd == "/help" {
-				sendTelegram(token, adminID, "🤖 *qWDTT VPN Manager*\n\n/new — Создать пароль\n/list — Список паролей\n/diag — Что приходило от клиентов через VK", nil)
-
-			} else if strings.HasPrefix(cmd, "/new ") || cmd == "/new" {
-				args := strings.Fields(strings.TrimPrefix(cmd, "/new"))
-				if len(args) >= 1 {
-					days, parseErr := strconv.Atoi(args[0])
-					if parseErr == nil && days >= 1 && days <= 365 {
-						maxDevs := 1
-						if len(args) >= 2 {
-							if devs, err := strconv.Atoi(args[1]); err == nil && devs >= 1 {
-								maxDevs = devs
-							}
-						}
-
-						tempDays = days
-						tempMaxDevs = maxDevs
-
-						var keyboard [][]map[string]interface{}
-						keyboard = append(keyboard, []map[string]interface{}{
-							{"text": "Да", "callback_data": "ports_def"},
-							{"text": "Нет", "callback_data": "ports_custom"},
-						})
-						sendTelegram(token, adminID, "⚙️ Использовать стандартные порты (56000, 56001, 9000)?", map[string]interface{}{"inline_keyboard": keyboard})
-						continue
-					}
-				}
-				dbMutex.Lock()
-				if cleanupExpiredPasswordsLocked(wgDev) > 0 {
-					saveDB()
-				}
-				if len(db.Passwords) >= maxGeneratedPasswords {
-					dbMutex.Unlock()
-					sendTelegram(token, adminID, fmt.Sprintf("❌ Лимит паролей: максимум %d активных. Удалите ненужный пароль через /list.", maxGeneratedPasswords), nil)
-					continue
-				}
-				dbMutex.Unlock()
-				waitingForDays = true
-				sendTelegram(token, adminID, "📅 Введите срок действия пароля в днях (1–365) и (опционально) лимит устройств через пробел:\n\n_Примеры:_\n`30` — месяц, 1 устройство\n`30 3` — месяц, до 3 устройств", nil)
-
-			} else if cmd == "/list" {
-				sendPasswordList(token, adminID, wgDev)
-			} else if cmd == "/diag" {
-				sendTelegram(token, adminID, serverDiag.Report(), nil)
-			}
-		}
-	}
-}
-
-func removePeerFromWG(wgDev *device.Device, dev *ClientDevice) {
-	if wgDev == nil || dev == nil || dev.PubKey == "" {
-		return
-	}
-	pubHex, err := b64ToHex(dev.PubKey)
-	if err != nil {
-		return
-	}
-	wgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-}
-
-func upsertPeerInWG(wgDev *device.Device, dev *ClientDevice) {
-	if wgDev == nil || dev == nil || dev.PubKey == "" || dev.IP == "" {
-		return
-	}
-	pubHex, err := b64ToHex(dev.PubKey)
-	if err != nil {
-		return
-	}
-	wgDev.IpcSet(fmt.Sprintf("public_key=%s\nallowed_ip=%s/32\n", pubHex, dev.IP))
-}
-
-func cleanupExpiredPasswordsLocked(wgDev *device.Device) int {
+func cleanupExpiredPasswordsLocked() int {
 	removed := 0
 	for p, entry := range db.Passwords {
 		if isPasswordExpired(entry) {
@@ -1342,7 +632,6 @@ func cleanupExpiredPasswordsLocked(wgDev *device.Device) int {
 					deviceIDs = append(deviceIDs, entry.DeviceID)
 				}
 				for _, deviceID := range deviceIDs {
-					removePeerFromWG(wgDev, db.Devices[deviceID])
 					delete(db.Devices, deviceID)
 				}
 			}
@@ -1354,17 +643,17 @@ func cleanupExpiredPasswordsLocked(wgDev *device.Device) int {
 	return removed
 }
 
-func cleanupExpiredPasswords(wgDev *device.Device) int {
+func cleanupExpiredPasswords() int {
 	dbMutex.Lock()
 	defer dbMutex.Unlock()
-	removed := cleanupExpiredPasswordsLocked(wgDev)
+	removed := cleanupExpiredPasswordsLocked()
 	if removed > 0 {
 		saveDB()
 	}
 	return removed
 }
 
-func expiredPasswordJanitor(ctx context.Context, wgDev *device.Device, interval time.Duration) {
+func expiredPasswordJanitor(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -1372,156 +661,9 @@ func expiredPasswordJanitor(ctx context.Context, wgDev *device.Device, interval 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if removed := cleanupExpiredPasswords(wgDev); removed > 0 {
+			if removed := cleanupExpiredPasswords(); removed > 0 {
 				log.Printf("[DB] Удалено истёкших паролей: %d", removed)
 			}
 		}
-	}
-}
-
-func syncPersistedPeersToWG(wgDev *device.Device) {
-	dbMutex.Lock()
-	defer dbMutex.Unlock()
-	count := 0
-	for _, dev := range db.Devices {
-		upsertPeerInWG(wgDev, dev)
-		count++
-	}
-	if count > 0 {
-		log.Printf("[WG] Восстановлено сохранённых устройств: %d", count)
-	}
-}
-
-func sendPasswordList(token string, adminID int64, wgDev *device.Device) {
-	dbMutex.Lock()
-	defer dbMutex.Unlock()
-
-	// Очистка истёкших
-	if cleanupExpiredPasswordsLocked(wgDev) > 0 {
-		saveDB()
-	}
-
-	txt := "🔐 *Пароли:*\n\n"
-	txt += fmt.Sprintf("🔒 Главный: `%s` (владелец)\n\n", db.MainPassword)
-
-	var inlineKb []map[string]interface{}
-	inlineKb = append(inlineKb, map[string]interface{}{
-		"text":          "🔗 Ссылка на главный пароль",
-		"callback_data": "mainlink",
-	})
-
-	if len(db.Passwords) == 0 {
-		txt += "_Нет сгенерированных паролей._\n"
-	} else {
-		txt += fmt.Sprintf("_Активно: %d/%d_\n\n", len(db.Passwords), maxGeneratedPasswords)
-		index := 0
-		for p, entry := range db.Passwords {
-			index++
-			label := passwordEntryLabel(entry, p, index)
-			status := "🟢"
-			if entry.DeviceID != "" || len(entry.DeviceIDs) > 0 {
-				status = "🔗"
-			}
-			expiry := "♾"
-			if entry.ExpiresAt > 0 {
-				remaining := time.Until(time.Unix(entry.ExpiresAt, 0))
-				if remaining > 0 {
-					expiry = fmt.Sprintf("%dd", int(remaining.Hours()/24)+1)
-				} else {
-					expiry = "❌"
-				}
-			}
-			txt += fmt.Sprintf("%s *%s* (%s)\n", status, label, expiry)
-			inlineKb = append(inlineKb, map[string]interface{}{
-				"text":          "🔍 " + label,
-				"callback_data": "viewpass_" + p,
-			})
-		}
-	}
-
-	txt += "\n🟢 = свободен | 🔗 = привязан"
-
-	var replyMarkup interface{}
-	if len(inlineKb) > 0 {
-		var keyboard [][]map[string]interface{}
-		for _, btn := range inlineKb {
-			keyboard = append(keyboard, []map[string]interface{}{btn})
-		}
-		replyMarkup = map[string]interface{}{"inline_keyboard": keyboard}
-	}
-	sendTelegram(token, adminID, txt, replyMarkup)
-}
-
-func answerCallback(token, callbackID string) {
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", token)
-	payload := map[string]interface{}{"callback_query_id": callbackID}
-	body, _ := json.Marshal(payload)
-	http.Post(url, "application/json", bytes.NewBuffer(body))
-}
-
-func maskPassword(pass string) string {
-	if len(pass) <= 3 {
-		return pass
-	}
-	return pass[:3] + "****"
-}
-
-func sendTelegram(token string, chatID int64, text string, replyMarkup interface{}) {
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token)
-	payload := map[string]interface{}{
-		"chat_id":    chatID,
-		"text":       text,
-		"parse_mode": "Markdown",
-	}
-	if replyMarkup != nil {
-		payload["reply_markup"] = replyMarkup
-	}
-	body, _ := json.Marshal(payload)
-	http.Post(url, "application/json", bytes.NewBuffer(body))
-}
-
-func sendTelegramFile(token string, chatID int64, fileName string, fileContent []byte) {
-	body := &bytes.Buffer{}
-	writer := multipart.NewWriter(body)
-	part, err := writer.CreateFormFile("document", fileName)
-	if err != nil {
-		log.Println("[BOT] Error creating form file:", err)
-		return
-	}
-	_, err = part.Write(fileContent)
-	if err != nil {
-		log.Println("[BOT] Error writing file content:", err)
-		return
-	}
-	err = writer.WriteField("chat_id", strconv.FormatInt(chatID, 10))
-	if err != nil {
-		log.Println("[BOT] Error writing chat_id field:", err)
-		return
-	}
-	err = writer.Close()
-	if err != nil {
-		log.Println("[BOT] Error closing writer:", err)
-		return
-	}
-
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendDocument", token)
-	req, err := http.NewRequest("POST", url, body)
-	if err != nil {
-		log.Println("[BOT] Error creating HTTP request:", err)
-		return
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Println("[BOT] Error sending file to Telegram:", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		log.Printf("[BOT] sendTelegramFile failed with status %d: %s\n", resp.StatusCode, string(respBody))
 	}
 }

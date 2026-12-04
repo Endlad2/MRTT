@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// 10 потоков на один звонок VK или набор TURN MAX, как у входа через аккаунт в qWDTT.
+// 10 потоков на один звонок VK или набор TURN MAX.
 const workersPerGroup = 10
 const maxVKHashes = 10
 

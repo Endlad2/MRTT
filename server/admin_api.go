@@ -114,7 +114,6 @@ type adminPasswordView struct {
 	DownBytes     int64    `json:"down_bytes"`
 	UpBytes       int64    `json:"up_bytes"`
 	ActiveDevices int      `json:"active_devices"`
-	// Для ссылок qwdtt://, которые приложение собирает само (см. bot_links.go).
 	// Старые версии приложения эти поля игнорируют.
 	DiagKey    string `json:"diag_key,omitempty"`
 	RawPort    int    `json:"raw_port,omitempty"`
@@ -168,9 +167,7 @@ func handleAdminListPasswords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dbMutex.Lock()
-	if globalWgDev != nil {
-		cleanupExpiredPasswordsLocked(globalWgDev)
-	}
+	cleanupExpiredPasswordsLocked()
 	views := make([]adminPasswordView, 0, len(db.Passwords))
 	for pass, entry := range db.Passwords {
 		if entry == nil {
@@ -225,7 +222,7 @@ func handleAdminCreatePassword(w http.ResponseWriter, r *http.Request) {
 	label := r.FormValue("label")
 
 	dbMutex.Lock()
-	if cleanupExpiredPasswordsLocked(globalWgDev) > 0 {
+	if cleanupExpiredPasswordsLocked() > 0 {
 		saveDB()
 	}
 	if len(db.Passwords) >= maxGeneratedPasswords {
@@ -376,7 +373,6 @@ func handleAdminDeactivatePassword(w http.ResponseWriter, r *http.Request) {
 	entry.IsDeactivated = true
 	disconnectCredentialConnections(pass)
 	serverWrapKeys.RemovePassword(pass)
-	disconnectPasswordDevicesLocked(entry)
 	saveDB()
 	view := toAdminPasswordView(pass, entry)
 	dbMutex.Unlock()
@@ -460,12 +456,7 @@ func handleAdminDeletePassword(w http.ResponseWriter, r *http.Request) {
 		deviceIDs = []string{entry.DeviceID}
 	}
 	for _, id := range deviceIDs {
-		if dev, devExists := db.Devices[id]; devExists {
-			if globalWgDev != nil {
-				if pubHex, err := b64ToHex(dev.PubKey); err == nil {
-					globalWgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-				}
-			}
+		if _, devExists := db.Devices[id]; devExists {
 			delete(db.Devices, id)
 		}
 	}
@@ -476,30 +467,6 @@ func handleAdminDeletePassword(w http.ResponseWriter, r *http.Request) {
 	dbMutex.Unlock()
 
 	writeAdminJSON(w, http.StatusOK, map[string]bool{"success": true})
-}
-
-// disconnectPasswordDevicesLocked отключает от WG все устройства, привязанные
-// к паролю (используется при деактивации). Вызывающий должен уже держать
-// dbMutex.
-func disconnectPasswordDevicesLocked(entry *PasswordEntry) {
-	if globalWgDev == nil {
-		return
-	}
-	deviceIDs := entry.DeviceIDs
-	if len(deviceIDs) == 0 && entry.DeviceID != "" {
-		deviceIDs = []string{entry.DeviceID}
-	}
-	for _, id := range deviceIDs {
-		dev, devExists := db.Devices[id]
-		if !devExists {
-			continue
-		}
-		pubHex, err := b64ToHex(dev.PubKey)
-		if err != nil {
-			continue
-		}
-		globalWgDev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", pubHex))
-	}
 }
 
 // POST /admin/passwords/unbind-device — открепить одно устройство от пароля

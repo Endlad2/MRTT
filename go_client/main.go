@@ -184,11 +184,7 @@ func main() {
 	dnsFallback := flag.String("dns-fallback", "", "DNS текущей сети (оператора/роутера) через запятую — запасной для -go-dns, основной для -go-dns operator")
 	obfsMode := flag.String("obfs", "audio", "режим обфускации (audio/video)")
 	checkHashes := flag.Bool("check-hashes", false, "проверить VK-хеши и выйти")
-	connMode := flag.String("mode", "vpn", "режим клиента (vpn|socks|rawtun)")
-	socksAddr := flag.String("socks", "127.0.0.1:1080", "локальный SOCKS5 (только -mode socks)")
-	socksAuth := flag.Bool("socks-auth", false, "требовать логин и пароль SOCKS5")
-	socksUser := flag.String("socks-user", "", "логин SOCKS5")
-	socksPass := flag.String("socks-pass", "", "пароль SOCKS5")
+	connMode := flag.String("mode", "rawtun", "режим клиента (только rawtun)")
 	noDTLS := flag.Bool("notls", false, "прямой режим: RTP-obfs AEAD без DTLS поверх TURN (нужен сервер с -listen-direct)")
 	nativeSRTP := flag.String("native-srtp", "", "режим нового MRTT raw-IP: auto, dtls или wrap")
 	turnTCP := flag.Bool("turn-tcp", false, "то же, что -turn-transport tcp (оставлено для совместимости)")
@@ -226,16 +222,8 @@ func main() {
 		(*nativeSRTP != "auto" && *nativeSRTP != "dtls" && *nativeSRTP != "wrap")) {
 		log.Fatal("-native-srtp требует -mode rawtun и значение auto, dtls или wrap")
 	}
-	if activeConnMode != "socks" && activeConnMode != "rawtun" {
-		activeConnMode = "vpn"
-	}
-	if activeConnMode == "socks" && *socksAuth {
-		if *socksUser == "" || *socksPass == "" {
-			log.Fatal("[SOCKS] Для авторизации нужны логин и пароль")
-		}
-		if len([]byte(*socksUser)) > 255 || len([]byte(*socksPass)) > 255 {
-			log.Fatal("[SOCKS] Логин и пароль должны быть не длиннее 255 байт")
-		}
+	if activeConnMode != "rawtun" && !*diagOnly && !*checkHashes {
+		log.Fatal("-mode: MRTT поддерживает только rawtun")
 	}
 	setupGlobalResolver(*goDNS, parseDNSFallback(*dnsFallback))
 	activeCaptchaMode := setCaptchaMode(*captchaMode)
@@ -438,12 +426,6 @@ func main() {
 		log.Printf("[КЛИЕНТ] Свои TURN-адреса: %s", strings.Join(tp.Hosts, ", "))
 	}
 	log.Printf("[КЛИЕНТ] Режим: %s", activeConnMode)
-	if activeConnMode == "socks" {
-		log.Printf("[КЛИЕНТ] SOCKS5: %s", *socksAddr)
-		if *socksAuth {
-			log.Printf("[КЛИЕНТ] SOCKS5: авторизация по логину и паролю включена")
-		}
-	}
 	log.Printf("[КЛИЕНТ] WRAP: %s", wrapStatus)
 	log.Printf("[WRAP] Ключ выведен из пароля, режим RTP AEAD активен")
 	log.Printf("[КЛИЕНТ] Device ID: %s", *deviceID)
@@ -524,41 +506,7 @@ func main() {
 				return
 			}
 
-			finalConf := rawConf
-			if !strings.Contains(finalConf, "MTU =") {
-				lines := strings.Split(finalConf, "\n")
-				var newLines []string
-				for _, line := range lines {
-					newLines = append(newLines, line)
-					if strings.TrimSpace(line) == "[Interface]" {
-						newLines = append(newLines, "MTU = 1280")
-					}
-				}
-				finalConf = strings.Join(newLines, "\n")
-			}
-			fmt.Println()
-			fmt.Println("╔══════════════ WireGuard Конфиг ══════════════╗")
-			for _, line := range strings.Split(finalConf, "\n") {
-				fmt.Printf("║ %-44s ║\n", line)
-			}
-			fmt.Println("╚══════════════════════════════════════════════╝")
-			if err := os.WriteFile("wg-turn.conf", []byte(finalConf+"\n"), 0600); err != nil {
-				log.Printf("[КОНФИГ] Ошибка сохранения: %v", err)
-			} else {
-				log.Println("[КОНФИГ] Сохранён в wg-turn.conf")
-			}
-
-			if activeConnMode == "socks" {
-				dev, tnet, err := startUserspaceWireGuard(finalConf)
-				if err != nil {
-					log.Printf("[SOCKS] Ошибка userspace WG: %v", err)
-					return
-				}
-				defer dev.Close()
-				if err := runSocks5Server(ctx, *socksAddr, tnet, *socksAuth, *socksUser, *socksPass); err != nil {
-					log.Printf("[SOCKS] Сервер остановлен: %v", err)
-				}
-			}
+			log.Printf("[КОНФИГ] Сервер прислал неподдерживаемый конфиг")
 		case <-ctx.Done():
 		}
 	}()

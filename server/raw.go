@@ -398,7 +398,7 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 
 		dev, exists := db.Devices[deviceID]
 		if !exists {
-			dev = &ClientDevice{DeviceID: deviceID, IP: getNextIP(), RawIP: getNextRawIP()}
+			dev = &ClientDevice{DeviceID: deviceID, RawIP: getNextRawIP()}
 			setDeviceOwner(dev, password)
 			dev.RawOwnerID = wrapKeyID(password)
 			db.Devices[deviceID] = dev
@@ -562,6 +562,24 @@ func handleConnRaw(ctx context.Context, clientConn net.Conn, router *rawRouter) 
 			}
 		} else if atomic.CompareAndSwapUint32(&router.firstUplink, 0, 1) {
 			log.Printf("[RAW] Первый uplink-пакет от %s записан в TUN (%d байт)", assignedIP, nn)
+		}
+	}
+}
+
+// writeClientConfig sends a long config in chunks; the client protocol keeps
+// the historical WGCONF2 chunk marker.
+func writeClientConfig(conn net.Conn, config string) {
+	const chunkSize = 800
+	if len(config) <= chunkSize {
+		conn.Write([]byte(config))
+		return
+	}
+	count := (len(config) + chunkSize - 1) / chunkSize
+	for index := 0; index < count; index++ {
+		start := index * chunkSize
+		part := config[start:min(start+chunkSize, len(config))]
+		if _, err := fmt.Fprintf(conn, "WGCONF2|%d|%d|%s", index, count, part); err != nil {
+			return
 		}
 	}
 }

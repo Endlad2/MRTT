@@ -266,7 +266,7 @@ type diagListener struct {
 func diagListenerTitle(name string) string {
 	switch name {
 	case "dtls":
-		return "WG (DTLS)"
+		return "MRTT"
 	case "direct":
 		return "Direct"
 	case "raw":
@@ -935,7 +935,7 @@ func (cfg *diagConfig) diagnose(ctx context.Context, rep *diagReporter) diagVerd
 	if len(alive) == 0 && cfg.TunnelReceiving != nil && cfg.TunnelReceiving() {
 		rep.step("server", diagSkip, "сервер не отвечает на пробы, но данные по туннелю идут")
 		return diagVerdict{Code: "server_old", Sev: "warn", Title: diagOldServerTitle,
-			Text:  "Туннель работает, но на сервере старая версия wdtt-server: она не отвечает на диагностические пробы. Обновите сервер, чтобы проверка могла называть причины сбоев.",
+			Text:  "Туннель работает, но на сервере старая версия сервера MRTT: она не отвечает на диагностические пробы. Обновите сервер, чтобы проверка могла называть причины сбоев.",
 			Facts: facts}
 	}
 
@@ -957,7 +957,7 @@ func (cfg *diagConfig) diagnose(ctx context.Context, rep *diagReporter) diagVerd
 			}
 			rep.step("legacy", diagOK, fmt.Sprintf("подключение по WG работает, %d мс", rtt))
 			text := fmt.Sprintf("Сервер работает: подключение по WG проходит за %d мс, пароль верный. "+
-				"Но на нём старая версия wdtt-server — она не отвечает на диагностические пробы, поэтому подробная проверка недоступна. "+
+				"Но на нём старая версия сервера MRTT — она не отвечает на диагностические пробы, поэтому подробная проверка недоступна. "+
 				"Обновите сервер, чтобы проверка могла называть причины сбоев.", rtt)
 			if cfg.Listener != "dtls" {
 				text += fmt.Sprintf(" Если режим %s не подключается, переключитесь на WG.", diagListenerTitle(cfg.Listener))
@@ -983,8 +983,6 @@ func (cfg *diagConfig) diagnose(ctx context.Context, rep *diagReporter) diagVerd
 		switch {
 		case a.l.Name == "raw" && cfg.Listener != "raw":
 			actions = append(actions, "switch_raw")
-		case a.l.Name == "dtls" && cfg.Listener != "dtls":
-			actions = append(actions, "switch_wg")
 		}
 		return diagVerdict{Code: "port_closed", Sev: "error",
 			Title:   fmt.Sprintf("Порт %d не отвечает", cfg.Peer.Port),

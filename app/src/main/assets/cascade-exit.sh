@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # One cascade exit: a MRTT tunnel from this server to another VPS with its own
-# routing table. wdtt-server puts each client into the table of its exit; while
+# routing table. mrtt-server puts each client into the table of its exit; while
 # the tunnel is down that table holds only a blackhole, so traffic never leaks
 # out through this server.
 set -euo pipefail
@@ -63,7 +63,7 @@ device=${5:-}
 [[ $staging =~ ^/etc/\.mrtt-exit\.[A-Za-z0-9]{8}$ && -d $staging && ! -L $staging ]]
 [[ $peer =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]]
 [[ $device =~ ^mrtt-exit-[a-f0-9]{32}$ ]]
-systemctl is-active --quiet wdtt || { echo "error: MRTT на этом сервере не запущен" >&2; exit 3; }
+systemctl is-active --quiet mrtt || { echo "error: MRTT на этом сервере не запущен" >&2; exit 3; }
 test -c /dev/net/tun
 test -x "$staging/client" && test -s "$staging/password"
 
@@ -114,7 +114,7 @@ cat > "/etc/systemd/system/$unit" <<UNIT
 [Unit]
 Description=MRTT cascade exit $id ($peer)
 Wants=network-online.target
-After=network-online.target wdtt.service
+After=network-online.target mrtt.service
 
 [Service]
 ExecStartPre=$dir/pre

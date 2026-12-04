@@ -6,7 +6,7 @@ umask 077
 dir=/etc/mrtt-cascade
 service=mrtt-cascade.service
 unit=/etc/systemd/system/$service
-dropin=/etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf
+dropin=/etc/systemd/system/mrtt.service.d/90-mrtt-cascade.conf
 args=(mrttraw0 mrttexit0 56010 10560)
 exec 9>/run/lock/mrtt-cascade-deploy
 flock -x 9
@@ -47,7 +47,7 @@ device=$4
 [[ $staging =~ ^/etc/\.mrtt-cascade\.[A-Za-z0-9]{8}$ && -d $staging && ! -L $staging ]]
 [[ $peer =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]]
 [[ $device =~ ^mrtt-cascade-[a-f0-9]{32}$ ]]
-systemctl is-active --quiet wdtt
+systemctl is-active --quiet mrtt
 ip link show mrttraw0 >/dev/null
 command -v iptables >/dev/null
 test -c /dev/net/tun
