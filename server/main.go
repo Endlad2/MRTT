@@ -42,7 +42,7 @@ func main() {
 	mainPassFile := flag.String("password-file", "", "файл пароля владельца")
 	dnsFlag := flag.String("dns", "8.8.8.8", "DNS серверы для клиентов")
 	iface := flag.String("iface", "", "имя TUN (в режиме --instance: mrtt1)")
-	tunAddr := flag.String("tun-addr", "", "IPv4-адрес шлюза WireGuard в формате CIDR /24")
+	tunAddr := flag.String("tun-addr", "", "IPv4-адрес TUN в формате CIDR (/16–/24)")
 	instance := flag.String("instance", "", "имя экземпляра под управлением панели")
 	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и правила файрвола")
 	noWeb := flag.Bool("no-web", false, "выключить HTTP API и HTTPS admin API")

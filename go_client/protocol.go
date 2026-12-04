@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// RequestConfig запрашивает WireGuard конфиг через DTLS-соединение.
+// RequestConfig запрашивает конфиг через DTLS-соединение.
 func RequestConfig(conn net.Conn, localPort, deviceID, password string) (string, error) {
 	payload := fmt.Sprintf("GETCONF:%s|%s|%s|app-routing2", localPort, deviceID, password)
 	if _, err := conn.Write([]byte(payload)); err != nil {
@@ -60,18 +60,18 @@ func readClientConfig(conn net.Conn, buffer []byte, frame string) (string, error
 	for attempts := 0; attempts < 2*maxChunks; attempts++ {
 		fields := strings.SplitN(frame, "|", 4)
 		if len(fields) != 4 || fields[0] != "WGCONF2" || len(fields[3]) == 0 || len(fields[3]) > 800 {
-			return "", fmt.Errorf("некорректный фрагмент WireGuard-конфига")
+			return "", fmt.Errorf("некорректный фрагмент конфига")
 		}
 		index, indexErr := strconv.Atoi(fields[1])
 		count, countErr := strconv.Atoi(fields[2])
 		if indexErr != nil || countErr != nil || count < 2 || count > maxChunks || index < 0 || index >= count {
-			return "", fmt.Errorf("неверный номер фрагмента WireGuard-конфига")
+			return "", fmt.Errorf("неверный номер фрагмента конфига")
 		}
 		if parts == nil {
 			parts = make([]string, count)
 		}
 		if len(parts) != count || parts[index] != "" && parts[index] != fields[3] {
-			return "", fmt.Errorf("конфликт фрагментов WireGuard-конфига")
+			return "", fmt.Errorf("конфликт фрагментов конфига")
 		}
 		parts[index] = fields[3]
 		if !slices.Contains(parts, "") {
@@ -79,11 +79,11 @@ func readClientConfig(conn net.Conn, buffer []byte, frame string) (string, error
 		}
 		n, err := conn.Read(buffer)
 		if err != nil {
-			return "", fmt.Errorf("чтение фрагмента WireGuard-конфига: %w", err)
+			return "", fmt.Errorf("чтение фрагмента конфига: %w", err)
 		}
 		frame = string(buffer[:n])
 	}
-	return "", fmt.Errorf("слишком много фрагментов WireGuard-конфига")
+	return "", fmt.Errorf("слишком много фрагментов конфига")
 }
 
 // SendAuth отправляет команду авторизации, чтобы сервер мог связать соединение с устройством
