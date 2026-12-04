@@ -1,58 +1,56 @@
 package com.mrtt.client
 
+import androidx.compose.ui.unit.dp
+
 import android.os.Build
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.mrtt.client.MrttConstants
-import com.mrtt.client.ui.design.MrttDarkExtendedColors
-import com.mrtt.client.ui.design.MrttLightExtendedColors
-import com.mrtt.client.ui.design.MrttMaterialShapes
-import com.mrtt.client.ui.design.LocalMrttExtendedColors
 
-private val Geologica = FontFamily(
+// ═══ Geologica, как в MRTT 1.0 ═══
+val AppFontFamily = FontFamily(
     Font(R.font.geologica_regular, FontWeight.Normal),
     Font(R.font.geologica_medium, FontWeight.Medium),
     Font(R.font.geologica_bold, FontWeight.Bold),
 )
 
-val MrttTypography = Typography(
-    displayLarge = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Bold, fontSize = 57.sp, lineHeight = 64.sp),
-    displayMedium = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Bold, fontSize = 45.sp, lineHeight = 52.sp),
-    displaySmall = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp),
-    headlineLarge = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.SemiBold, fontSize = 32.sp, lineHeight = 40.sp),
-    headlineMedium = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 36.sp),
-    headlineSmall = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 32.sp),
-    titleLarge = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
-    titleMedium = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.15.sp),
-    titleSmall = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp),
-    bodyLarge = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.5.sp),
-    bodyMedium = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.25.sp),
-    bodySmall = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.4.sp),
-    labelLarge = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp),
-    labelMedium = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
-    labelSmall = TextStyle(fontFamily = Geologica, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
+// ═══ Типография ═══
+val MRTTTypography = Typography(
+    displayLarge = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, fontSize = 57.sp, lineHeight = 64.sp),
+    displayMedium = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, fontSize = 45.sp, lineHeight = 52.sp),
+    displaySmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp),
+    headlineLarge = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 32.sp, lineHeight = 40.sp),
+    headlineMedium = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 36.sp),
+    headlineSmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 32.sp),
+    titleLarge = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
+    titleMedium = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.15.sp),
+    titleSmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp),
+    bodyLarge = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.5.sp),
+    bodyMedium = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.25.sp),
+    bodySmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.4.sp),
+    labelLarge = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp),
+    labelMedium = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
+    labelSmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
 )
 
+// ═══ Светлая палитра — «Раф на кокосовом молоке» ═══
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF6D4C41),
     onPrimary = Color(0xFFFFFFFF),
@@ -84,6 +82,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceTint = Color(0xFF6D4C41),
 )
 
+// ═══ Тёмная палитра — «Эспрессо» ═══
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFD7CCC8),
     onPrimary = Color(0xFF3E2723),
@@ -191,99 +190,97 @@ private val ForestDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF48454E),
 )
 
-// Монохром как в новом стиле Rawline: чистый белый или чёрный OLED, акцент совпадает с текстом.
-private val BrandLightColorScheme = lightColorScheme(
-    primary = Color(0xFF0A0A0B),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE6E6EA),
-    onPrimaryContainer = Color(0xFF0A0A0B),
-    secondary = Color(0xFF0A0A0B),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE6E6EA),
-    onSecondaryContainer = Color(0xFF0A0A0B),
-    tertiary = Color(0xFFD27D00),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFE4B7),
-    onTertiaryContainer = Color(0xFF241400),
-    background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF0A0A0B),
-    surface = Color(0xFFF3F3F6),
-    onSurface = Color(0xFF0A0A0B),
-    surfaceVariant = Color(0xFFEDEDF0),
-    onSurfaceVariant = Color(0xFF696970),
-    outline = Color(0xFF8E8E96),
-    outlineVariant = Color(0xFFDDDDE2),
+private val MrttDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFF5F5F7), onPrimary = Color.Black,
+    primaryContainer = Color(0xFF2A2A2E), onPrimaryContainer = Color(0xFFF5F5F7),
+    secondary = Color(0xFFF5F5F7), onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF2A2A2E), onSecondaryContainer = Color(0xFFF5F5F7),
+    tertiary = Color(0xFFFFB74D), onTertiary = Color(0xFF271500),
+    tertiaryContainer = Color(0xFF5A3900), onTertiaryContainer = Color(0xFFFFE5BD),
+    background = Color.Black, onBackground = Color(0xFFF5F5F7),
+    surface = Color(0xFF151518), onSurface = Color(0xFFF5F5F7),
+    surfaceContainerLowest = Color(0xFF0B0B0C), surfaceContainerLow = Color(0xFF101012),
+    surfaceContainer = Color(0xFF151518), surfaceContainerHigh = Color(0xFF1B1B1E),
+    surfaceContainerHighest = Color(0xFF242429),
+    surfaceVariant = Color(0xFF1C1C20), onSurfaceVariant = Color(0xFF8E8E96),
+    outline = Color(0xFF69696F), outlineVariant = Color(0xFF2C2C31),
     surfaceTint = Color.Transparent,
 )
 
-private val BrandDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFF5F5F7),
-    onPrimary = Color(0xFF000000),
-    primaryContainer = Color(0xFF2A2A2E),
-    onPrimaryContainer = Color(0xFFF5F5F7),
-    secondary = Color(0xFFF5F5F7),
-    onSecondary = Color(0xFF000000),
-    secondaryContainer = Color(0xFF2A2A2E),
-    onSecondaryContainer = Color(0xFFF5F5F7),
-    tertiary = Color(0xFFFFB74D),
-    onTertiary = Color(0xFF271500),
-    tertiaryContainer = Color(0xFF5A3900),
-    onTertiaryContainer = Color(0xFFFFE5BD),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFF5F5F7),
-    surface = Color(0xFF151518),
-    onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF1C1C20),
-    onSurfaceVariant = Color(0xFF8E8E96),
-    outline = Color(0xFF69696F),
-    outlineVariant = Color(0xFF2C2C31),
+private val MrttLightColorScheme = lightColorScheme(
+    primary = Color(0xFF0A0A0B), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE6E6EA), onPrimaryContainer = Color(0xFF0A0A0B),
+    secondary = Color(0xFF0A0A0B), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE6E6EA), onSecondaryContainer = Color(0xFF0A0A0B),
+    tertiary = Color(0xFFD27D00), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFE4B7), onTertiaryContainer = Color(0xFF241400),
+    background = Color.White, onBackground = Color(0xFF0A0A0B),
+    surface = Color(0xFFF3F3F6), onSurface = Color(0xFF0A0A0B),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F8FA),
+    surfaceContainer = Color(0xFFF3F3F6), surfaceContainerHigh = Color(0xFFEEEEF1),
+    surfaceContainerHighest = Color(0xFFE6E6EA),
+    surfaceVariant = Color(0xFFEDEDF0), onSurfaceVariant = Color(0xFF696970),
+    outline = Color(0xFF8E8E96), outlineVariant = Color(0xFFDDDDE2),
     surfaceTint = Color.Transparent,
 )
 
-private fun getAppColorScheme(isDark: Boolean): androidx.compose.material3.ColorScheme =
-    if (isDark) BrandDarkColorScheme else BrandLightColorScheme
+private fun getAppColorScheme(palette: String, isDark: Boolean): androidx.compose.material3.ColorScheme {
+    return when (palette) {
+        "mrtt" -> if (isDark) MrttDarkColorScheme else MrttLightColorScheme
+        "espresso" -> if (isDark) DarkColorScheme else LightColorScheme
+        "forest" -> if (isDark) ForestDarkColorScheme else ForestLightColorScheme
+        else -> if (isDark) IndigoDarkColorScheme else IndigoLightColorScheme
+    }
+}
 
-object MrttColors {
+// ═══ Расширенные цвета для кастомных элементов ═══
+object MRTTColors {
+    // Статус: подключено
     val connected = Color(0xFF4CAF50)
-    val brand = Color(0xFF00E5C0)
-    val brandDeep = Color(0xFF00B8A3)
 
+    // Статус: предупреждение
     val warning = Color(0xFFFFA726)
 
+    // Терминал (логи)
     val terminalBg = Color(0xFF1A1A2E)
     val terminalBgDark = Color(0xFF0D0D1A)
     val terminalText = Color(0xFFE0E0E0)
     val terminalGreen = Color(0xFF4CAF50)
     val terminalBlue = Color(0xFF42A5F5)
-    val terminalCyan = Color(0xFF00BCD4)
     val terminalRed = Color(0xFFEF5350)
     val terminalCounter = Color(0xFF1E88E5)
-
-    val donate = Color(0xFF8B3FFD)
-    val telegram = Color(0xFF24A1DE)
 }
 
 @Composable
-fun MrttAppTheme(
+fun MRTTTheme(
     themeMode: String = "system",
+    dynamicColor: Boolean = false,
+    themePalette: String = "indigo",
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
-        MrttConstants.Theme.MODE_DARK -> true
-        MrttConstants.Theme.MODE_LIGHT -> false
+        "dark" -> true
+        "light" -> false
         else -> isSystemInDarkTheme()
     }
 
-    val colorScheme = remember(darkTheme) {
-        getAppColorScheme(darkTheme)
+    val colorScheme = when {
+        dynamicColor && !darkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            dynamicLightColorScheme(context)
+        }
+        else -> getAppColorScheme(themePalette, darkTheme)
     }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        @Suppress("DEPRECATION")
-        SideEffect {
+        androidx.compose.runtime.LaunchedEffect(view, darkTheme, colorScheme) {
             val window = (view.context as Activity).window
-            val navigationBarColor = Color.Transparent
+            val navigationBarColor = if (darkTheme) {
+                Color.Transparent
+            } else {
+                lerp(colorScheme.background, colorScheme.surface, 0.55f)
+            }
             window.statusBarColor = Color.Transparent.toArgb()
             window.navigationBarColor = navigationBarColor.toArgb()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -297,20 +294,20 @@ fun MrttAppTheme(
         }
     }
 
-    val currentDensity = LocalDensity.current
-    val fixedDensity = remember(currentDensity.density) {
-        Density(density = currentDensity.density, fontScale = 1f)
-    }
-
-    CompositionLocalProvider(
-        LocalMrttExtendedColors provides if (darkTheme) MrttDarkExtendedColors else MrttLightExtendedColors,
-        LocalDensity provides fixedDensity,
-    ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = MrttTypography,
-            shapes = MrttMaterialShapes,
-            content = content,
-        )
-    }
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = MRTTTypography,
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        ),
+        content = {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colorScheme.onBackground) {
+                content()
+            }
+        },
+    )
 }
