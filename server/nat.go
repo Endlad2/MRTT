@@ -26,12 +26,14 @@ func setupRawNAT(rawIface string) error {
 		exec.Command("iptables", "-t", "nat", "-I", "POSTROUTING", "1", "-s", rawServerCIDR, "-o", extIface, "-m", "comment", "--comment", "MRTT_RAW_MANAGED", "-j", "MASQUERADE").Run()
 		setupForwardRules(rawIface)
 		setupRawMSSClamping()
+		natType = "MASQUERADE iptables ✅"
 	case commandExists("nft"):
 		exec.Command("nft", "add", "table", "ip", "mrttraw").Run()
 		exec.Command("nft", "add", "chain", "ip", "mrttraw", "postrouting", "{ type nat hook postrouting priority 100; }").Run()
 		exec.Command("nft", "add", "rule", "ip", "mrttraw", "postrouting", "ip", "saddr", rawServerCIDR, "oifname", extIface, "masquerade").Run()
 		setupForwardRules(rawIface)
 		setupRawMSSClamping()
+		natType = "MASQUERADE nft ✅"
 	default:
 		return fmt.Errorf("нет iptables/nft для NAT raw-интерфейса")
 	}

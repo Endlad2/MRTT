@@ -462,7 +462,9 @@ migrate_old_build() {
         install -d -m 0755 /etc/systemd/system/mrtt.service.d
         mv -f /etc/systemd/system/wdtt.service.d/90-mrtt-cascade.conf /etc/systemd/system/mrtt.service.d/
     fi
-    rmdir /etc/systemd/system/wdtt.service.d 2>/dev/null || true
+    rm -rf /etc/systemd/system/wdtt.service.d
+    # Выходы каскада и MDTT запускались после службы wdtt.
+    sed -i 's/ wdtt\.service/ mrtt.service/' /etc/systemd/system/mrtt-exit-*.service /etc/systemd/system/mdtt.service 2>/dev/null || true
     systemctl daemon-reload
     ip link del wdtt0 2>/dev/null || true
     # Службы wdtt больше нет, поэтому правила с пометками WDTT_* принадлежат ей.
