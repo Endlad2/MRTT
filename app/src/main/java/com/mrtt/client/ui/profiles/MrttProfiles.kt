@@ -34,7 +34,8 @@ internal fun MrttProfiles(onOpened: () -> Unit, link: String?, onLinkHandled: ()
     val context = LocalContext.current
     val store = remember(context) { ProfilesStore(context) }
     val settings = remember(context) { SettingsStore(context) }
-    val profiles by store.profiles.collectAsStateWithLifecycle(emptyList())
+    val loadedProfiles by store.profiles.collectAsStateWithLifecycle<List<ConnectionProfile>?>(null)
+    val profiles = loadedProfiles.orEmpty()
     val groups by store.groups.collectAsStateWithLifecycle(emptyList())
     val active by settings.currentProfileId.collectAsStateWithLifecycle("")
     val servers by remember(context) { ServersStore(context).servers }.collectAsStateWithLifecycle(emptyList())
@@ -105,7 +106,7 @@ internal fun MrttProfiles(onOpened: () -> Unit, link: String?, onLinkHandled: ()
                     }
                     OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = CircleShape) { Text("Добавить конфиг или подписку", maxLines = 1) }
-                    if (profiles.isEmpty()) Text(
+                    if (loadedProfiles != null && profiles.isEmpty()) Text(
                         "Добавьте конфиг mrtt:// или подписку mrttsub://: вставьте ссылку или отсканируйте QR. Конфиги и подписки своего сервера создаются в разделе «Серверы».",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

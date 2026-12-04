@@ -29,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -497,8 +498,10 @@ fun MainScreen(
                     .consumeWindowInsets(padding)
             ) {
                 Box(Modifier.fillMaxSize().padding(bottom = navOverlayReserve)) {
-                    tabStateHolder.SaveableStateProvider(selectedTab) {
-                    when (selectedTab) {
+                    // Короткое перекрытие прячет первый кадр вкладки, пока подгружаются её данные.
+                    Crossfade(targetState = selectedTab, animationSpec = tween(160), label = "tab") { tab ->
+                    tabStateHolder.SaveableStateProvider(tab) {
+                    when (tab) {
                         0 -> ConnectionHome(
                             settingsStore = settingsStore,
                             openProfiles = { selectedTab = 2 },
@@ -520,6 +523,7 @@ fun MainScreen(
                         )
                         3 -> ExceptionsTab()
                         4 -> LogsTab()
+                    }
                     }
                     }
                 }
