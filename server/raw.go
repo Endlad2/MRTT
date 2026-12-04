@@ -189,7 +189,9 @@ func newRawRouter() (*rawRouter, error) {
 	}
 
 	if !noNAT {
-		if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0644); err != nil {
+		// In Docker /proc/sys is read-only: the installer enables forwarding on the host, so write only when it is off.
+		if current, _ := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); strings.TrimSpace(string(current)) == "1" {
+		} else if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0644); err != nil {
 			tunFile.Close()
 			return nil, fmt.Errorf("IPv4 forwarding: %w", err)
 		}

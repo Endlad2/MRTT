@@ -9,7 +9,7 @@
 set -uo pipefail
 readonly UPLOAD_DIR="${MRTT_UPLOAD_DIR:-/tmp}"
 
-readonly SCRIPT_VERSION="1.2"
+readonly SCRIPT_VERSION="1.3"
 readonly LOG_FILE="/var/log/mrtt-install.log"
 readonly DTLS_PORT="${MRTT_DTLS_PORT:-56000}"
 readonly SSH_PORT="${MRTT_SSH_PORT:-22}"
@@ -19,6 +19,11 @@ readonly RAW_PORT="${MRTT_RAW_PORT:-}"
 readonly DNS_SERVERS="${MRTT_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
 # Домен MDTT для выдачи TURN; пусто — MDTT не ставится.
 readonly DNS_TUNNEL_DOMAIN="${MRTT_DNS_TUNNEL_DOMAIN:-}"
+# 1 = сервер работает в Docker-контейнере (сеть хоста), 0 = обычная служба.
+readonly USE_DOCKER="${MRTT_DOCKER:-0}"
+readonly DOCKER_NAME="mrtt-server"
+readonly DOCKER_IMAGE="mrtt-server:local"
+readonly DOCKER_DIR="/var/lib/mrtt-docker"
 readonly MRTT_IFACE="mrttraw0"
 readonly MRTT_CONFIG_DIR="/etc/mrtt"
 readonly MRTT_ACCESS_DB="passwords.json"
@@ -167,6 +172,10 @@ check_install_inputs() {
     # Порты занятой нами же службой (текущей или прежней сборки) не мешают.
     local old_pid
     old_pid=$(systemctl show --property=MainPID --value mrtt.service 2>/dev/null || true)
+    # В Docker порты держит процесс контейнера, а не клиент docker из службы.
+    if command -v docker >/dev/null 2>&1 && timeout 5 docker inspect "$DOCKER_NAME" >/dev/null 2>&1; then
+        old_pid=$(timeout 5 docker inspect -f '{{.State.Pid}}' "$DOCKER_NAME" 2>/dev/null || true)
+    fi
     is_mrtt10_installed && old_pid=""
     if is_old_mrtt_build; then
         old_pid=$(systemctl show --property=MainPID --value wdtt.service 2>/dev/null || true)
@@ -408,6 +417,8 @@ cleanup_config_dir_keep_access_db() {
 # Docker-контейнер, база /etc/mrtt/mrtt.db.
 is_mrtt10_installed() {
     [ -e /etc/mrtt/mrtt.db ] && return 0
+    # Служба текущей сборки (обычная или в Docker) запускает mrtt-server.
+    systemctl cat mrtt.service 2>/dev/null | grep -q 'mrtt-server' && return 1
     systemctl cat mrtt.service 2>/dev/null | grep -Eq '^ExecStart=.*(/usr/local/bin/mrtt([[:space:]]|$)|/usr/local/lib/mrtt/|docker)' && return 0
     command -v docker >/dev/null 2>&1 && timeout 5 docker inspect mrtt >/dev/null 2>&1
 }
@@ -480,6 +491,43 @@ migrate_old_build() {
     rm -f /usr/local/bin/wdtt-server /etc/sysctl.d/99-wdtt.conf
 }
 
+# ─── Docker ──────────────────────────────────────────────────────────────────
+remove_docker_container() {
+    command -v docker >/dev/null 2>&1 || return 0
+    timeout 30 docker rm -f "$DOCKER_NAME" >/dev/null 2>&1 || true
+}
+
+# Ставит Docker из пакетов дистрибутива и собирает образ с сервером и сетевыми утилитами.
+setup_docker_runtime() {
+    prog 0.65 "Docker..."
+    echo "🐳 Подготовка Docker..."
+    [ -c /dev/net/tun ] || die "На VPS нет /dev/net/tun: контейнер не сможет создать туннель"
+    if ! command -v docker >/dev/null 2>&1; then
+        pkg_update
+        case "$PKG_MGR" in
+            apt)     pkg_install docker.io ;;
+            dnf|yum) pkg_install docker || pkg_install moby-engine ;;
+            pacman)  pkg_install docker ;;
+        esac
+        command -v docker >/dev/null 2>&1 || die "Не удалось установить Docker из пакетов дистрибутива"
+    fi
+    systemctl enable --now docker >>"$LOG_FILE" 2>&1 || die "Не удалось запустить Docker"
+    # Правила NAT ставит сервер: iptables в контейнере должен совпадать с хостом.
+    local ipt=nft
+    iptables -V 2>/dev/null | grep -q legacy && ipt=legacy
+    install -d -m 0700 "$DOCKER_DIR"
+    install -m 0755 /usr/local/bin/mrtt-server "$DOCKER_DIR/mrtt-server"
+    cat > "$DOCKER_DIR/Dockerfile" << DOCKERFILE
+FROM debian:stable-slim
+RUN apt-get update && apt-get install -y --no-install-recommends iptables nftables iproute2 ca-certificates \\
+    && rm -rf /var/lib/apt/lists/* && update-alternatives --set iptables /usr/sbin/iptables-${ipt}
+COPY mrtt-server /usr/local/bin/mrtt-server
+ENTRYPOINT ["/usr/local/bin/mrtt-server"]
+DOCKERFILE
+    timeout 900 docker build -q -t "$DOCKER_IMAGE" "$DOCKER_DIR" >>"$LOG_FILE" 2>&1 || die "Не удалось собрать образ Docker (см. $LOG_FILE)"
+    echo "✓ Образ $DOCKER_IMAGE собран"
+}
+
 # ─── Очистка прежней установки MRTT ──────────────────────────────────────────
 mrtt_cleanup() {
     prog 0.05 "Очистка..."
@@ -488,6 +536,7 @@ mrtt_cleanup() {
     migrate_old_build
 
     systemctl stop mrtt 2>/dev/null || true
+    remove_docker_container
     rm -f /etc/systemd/system/mrtt.service 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
     ip link show "$MRTT_IFACE" >/dev/null 2>&1 && ip link del "$MRTT_IFACE" 2>/dev/null || true
@@ -709,16 +758,27 @@ setup_mrtt_service() {
         fi
     fi
 
+    local server_args="-listen 0.0.0.0:${DTLS_PORT} -config-dir ${MRTT_CONFIG_DIR} -password-file ${MRTT_CONFIG_DIR}/main.password -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${MRTT_CONFIG_DIR}/admin.token -admin-cert ${MRTT_CONFIG_DIR}/admin.crt -admin-key ${MRTT_CONFIG_DIR}/admin.key ${raw_exec_arg} ${binding_exec_arg}"
+    local unit_deps="" exec_start="/usr/local/bin/mrtt-server ${server_args}" docker_lines=""
+    if [ "$USE_DOCKER" = 1 ]; then
+        local docker_bin
+        docker_bin=$(command -v docker)
+        unit_deps=$'\nRequires=docker.service\nAfter=docker.service'
+        # Сеть хоста: порты, туннель и правила те же, что у обычной службы.
+        exec_start="${docker_bin} run --rm --name ${DOCKER_NAME} --network host --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun -v ${MRTT_CONFIG_DIR}:${MRTT_CONFIG_DIR} -v /etc/mdtt:/etc/mdtt:ro --log-driver journald ${DOCKER_IMAGE} ${server_args}"
+        docker_lines=$'\n'"ExecStartPre=-${docker_bin} rm -f ${DOCKER_NAME}"$'\n'"ExecStop=${docker_bin} stop -t 10 ${DOCKER_NAME}"
+    fi
+
     cat > /etc/systemd/system/mrtt.service << MRTTSVC
 [Unit]
 Description=MRTT Server
 After=network.target network-online.target
-Wants=network-online.target
+Wants=network-online.target${unit_deps}
 
 [Service]
-Type=simple
+Type=simple${docker_lines}
 ExecStartPre=-/usr/bin/env bash -c "if command -v iptables >/dev/null 2>&1; then iptables -C INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${DTLS_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${ADMIN_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; iptables -C INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport ${SSH_PORT} -m comment --comment ${IPT_COMMENT} -j ACCEPT; ${raw_fw_rule}fi"
-ExecStart=/usr/local/bin/mrtt-server -listen 0.0.0.0:${DTLS_PORT} -config-dir ${MRTT_CONFIG_DIR} -password-file ${MRTT_CONFIG_DIR}/main.password -dns ${DNS_SERVERS} -admin-listen 0.0.0.0:${ADMIN_PORT} -admin-token-file ${MRTT_CONFIG_DIR}/admin.token -admin-cert ${MRTT_CONFIG_DIR}/admin.crt -admin-key ${MRTT_CONFIG_DIR}/admin.key ${raw_exec_arg} ${binding_exec_arg}
+ExecStart=${exec_start}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -759,8 +819,9 @@ start_mrtt() {
         echo "✅ Деплой успешно завершён!"
         echo "MRTT_DEPLOY_OK"
         echo "   NAT:  MASQUERADE (стандартный)"
-        echo "   DTLS: порт ${DTLS_PORT}"
+        echo "   MRTT: порт ${DTLS_PORT}/udp, API: ${ADMIN_PORT}/tcp"
         echo "   SSH:  порт ${SSH_PORT}"
+        [ "$USE_DOCKER" = 1 ] && echo "   Docker: контейнер ${DOCKER_NAME}"
     else
         echo "⚠️ Сервис mrtt не запустился. Статус: $status"
         echo "   Последние логи:"
@@ -780,6 +841,11 @@ do_uninstall() {
 
     systemctl stop mrtt 2>/dev/null || true
     systemctl disable mrtt 2>/dev/null || true
+    remove_docker_container
+    if command -v docker >/dev/null 2>&1; then
+        timeout 30 docker rmi "$DOCKER_IMAGE" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$DOCKER_DIR"
     rm -f /etc/systemd/system/mrtt.service
     systemctl daemon-reload
 
@@ -849,6 +915,12 @@ main() {
     validate_port "MRTT_SSH_PORT" "$SSH_PORT"
     validate_port "MRTT_ADMIN_PORT" "$ADMIN_PORT"
     [ -n "$RAW_PORT" ] && validate_port "MRTT_RAW_PORT" "$RAW_PORT"
+    # Сервер слушает порт MRTT и по UDP, и по TCP: API и отдельный UDP-порт должны быть другими.
+    [ "$ADMIN_PORT" != "$DTLS_PORT" ] || die "TCP-порт API совпадает с портом MRTT ($DTLS_PORT)"
+    [ "$ADMIN_PORT" != "$SSH_PORT" ] || die "TCP-порт API совпадает с портом SSH ($SSH_PORT)"
+    [ "$DTLS_PORT" != "$SSH_PORT" ] || die "Порт MRTT совпадает с портом SSH ($SSH_PORT)"
+    [ -z "$RAW_PORT" ] || [ "$RAW_PORT" != "$DTLS_PORT" ] || die "Отдельный UDP-порт совпадает с портом MRTT ($DTLS_PORT)"
+    case "$USE_DOCKER" in 0|1) ;; *) die "MRTT_DOCKER должен быть 0 или 1" ;; esac
     validate_dns_servers
     if [[ "$action" != status && "$action" != --status && "$action" != -s &&
           "$action" != uninstall && "$action" != --uninstall && "$action" != -u ]]; then
@@ -872,6 +944,7 @@ main() {
             setup_sysctl
             setup_nat_and_firewall
             setup_mrtt_binary
+            [ "$USE_DOCKER" = 1 ] && setup_docker_runtime
             setup_admin_tls
             setup_server_secrets
             setup_mrtt_service

@@ -45,6 +45,10 @@ data class ManagedServer(
     val dtlsPort: Int = 56000,
     val wgPort: Int = 56001,
     val manualPortsEnabled: Boolean = false,
+    /** TCP-порт API и выдачи TURN на VPS. */
+    val apiPort: Int = 56002,
+    /** Сервер установлен в Docker-контейнер. */
+    val docker: Boolean = false,
     /** Домен DNS-туннеля (делегированный на этот VPS), пусто — туннель не ставится. */
     val dnsDomain: String = "",
     /** Ключ DNS-туннеля, его выдаёт установка. */
@@ -88,6 +92,8 @@ class ServersStore(context: Context) {
         private fun dtlsPortKey(id: String) = intPreferencesKey("server_dtls_port_$id")
         private fun wgPortKey(id: String) = intPreferencesKey("server_wg_port_$id")
         private fun manualPortsKey(id: String) = booleanPreferencesKey("server_manual_ports_$id")
+        private fun apiPortKey(id: String) = intPreferencesKey("server_api_port_$id")
+        private fun dockerKey(id: String) = booleanPreferencesKey("server_docker_$id")
     }
 
     private val dataStore = appContext.dataStore
@@ -129,6 +135,8 @@ class ServersStore(context: Context) {
             dtlsPort = prefs[dtlsPortKey(id)] ?: 56000,
             wgPort = prefs[wgPortKey(id)] ?: 56001,
             manualPortsEnabled = prefs[manualPortsKey(id)] ?: false,
+            apiPort = prefs[apiPortKey(id)] ?: 56002,
+            docker = prefs[dockerKey(id)] ?: false,
         )
     }
 
@@ -176,6 +184,8 @@ class ServersStore(context: Context) {
             prefs[dtlsPortKey(server.id)] = server.dtlsPort
             prefs[wgPortKey(server.id)] = server.wgPort
             prefs[manualPortsKey(server.id)] = server.manualPortsEnabled
+            prefs[apiPortKey(server.id)] = server.apiPort
+            prefs[dockerKey(server.id)] = server.docker
         }
     }
 
@@ -204,6 +214,8 @@ class ServersStore(context: Context) {
             prefs.remove(dtlsPortKey(id))
             prefs.remove(wgPortKey(id))
             prefs.remove(manualPortsKey(id))
+            prefs.remove(apiPortKey(id))
+            prefs.remove(dockerKey(id))
         }
     }
 

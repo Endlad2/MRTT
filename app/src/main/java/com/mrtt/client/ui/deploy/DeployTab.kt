@@ -463,6 +463,8 @@ private suspend fun performDeploy(
     adminApiToken: String,
     dtlsPort: Int, directPort: Int?, rawPort: Int?, dns1: String, dns2: String,
     dnsTunnelDomain: String,
+    apiPort: Int = 56002,
+    docker: Boolean = false,
     onProgress: (Float, String) -> Unit
 ): DeployResult = withContext(Dispatchers.IO) {
     var session: Session? = null
@@ -518,7 +520,7 @@ private suspend fun performDeploy(
 
         onProgress(0.08f, "Установка...")
         val rawPortEnv = if (rawPort != null) "MRTT_RAW_PORT=$rawPort " else ""
-        val install = "env MRTT_UPLOAD_DIR=$remoteDir MRTT_DNS_SERVERS=${shellQuote(dnsServers)} MRTT_DTLS_PORT=$dtlsPort MRTT_SSH_PORT=$port MRTT_DNS_TUNNEL_DOMAIN=${shellQuote(dnsTunnelDomain)} ${rawPortEnv}bash $remoteDir/deploy.sh"
+        val install = "env MRTT_UPLOAD_DIR=$remoteDir MRTT_DNS_SERVERS=${shellQuote(dnsServers)} MRTT_DTLS_PORT=$dtlsPort MRTT_ADMIN_PORT=$apiPort MRTT_DOCKER=${if (docker) 1 else 0} MRTT_SSH_PORT=$port MRTT_DNS_TUNNEL_DOMAIN=${shellQuote(dnsTunnelDomain)} ${rawPortEnv}bash $remoteDir/deploy.sh"
         // Closing the SSH input stops the installer and its subprocesses, not just the local progress reader.
         val watchedInstall = """
             exec 3<&0
@@ -640,10 +642,12 @@ internal suspend fun performMultiDeploy(
                 adminApiToken = deployToken,
                 dtlsPort = effectiveDtlsPort,
                 directPort = effectiveDirectPort,
-                rawPort = effectiveRawPort,
+                rawPort = effectiveRawPort.takeIf { it != effectiveDtlsPort && it != server.apiPort },
                 dns1 = server.dns1,
                 dns2 = server.dns2,
                 dnsTunnelDomain = server.dnsDomain,
+                apiPort = server.apiPort.coerceIn(1, 65535),
+                docker = server.docker,
                 onProgress = { p, s -> DeployManager.updateProgress(p, s) }
             )
             if (result.success) {

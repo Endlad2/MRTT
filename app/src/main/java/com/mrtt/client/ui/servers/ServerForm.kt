@@ -42,6 +42,7 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
     )
     var form by remember(serverId) { mutableStateOf(initial) }
     var udp by remember(serverId) { mutableStateOf(initial.dtlsPort.toString()) }
+    var tcp by remember(serverId) { mutableStateOf(initial.apiPort.toString()) }
     var saving by remember { mutableStateOf(false) }
     val pickKey = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
@@ -64,9 +65,11 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
             catch (_: Exception) { Toast.makeText(context, "Не удалось прочитать приватный SSH-ключ", Toast.LENGTH_SHORT).show() }
         }
     }
-    val ports = listOf(form.sshPort, udp).map { it.toIntOrNull() ?: 0 }
+    val ports = listOf(form.sshPort, udp, tcp).map { it.toIntOrNull() ?: 0 }
+    // Сервер слушает порт MRTT и по UDP, и по TCP, поэтому TCP-порт API должен отличаться от обоих.
+    val portsClash = ports[2] == ports[1] || ports[2] == ports[0] || ports[1] == ports[0]
     val valid = form.ip.isNotBlank() && form.sshLogin.isNotBlank() &&
-        ports.all { it in 1..65535 } &&
+        ports.all { it in 1..65535 } && !portsClash &&
         form.adminPassword.length in 1..256 && form.adminPassword.trim() == form.adminPassword &&
         form.adminPassword.none { it == '|' || it.isISOControl() } &&
         (if (form.sshUseKey) form.sshPrivateKey.isNotBlank() else form.sshPassword.isNotEmpty()) &&
@@ -94,7 +97,22 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
                 } else {
                     ServerField(form.sshPassword, { form = form.copy(sshPassword = it) }, "SSH-пароль", secret = true)
                 }
-                ServerField(udp, { udp = it.filter(Char::isDigit).take(5) }, "UDP-порт")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ServerField(udp, { udp = it.filter(Char::isDigit).take(5) }, "Порт MRTT", Modifier.weight(1f))
+                    ServerField(tcp, { tcp = it.filter(Char::isDigit).take(5) }, "TCP-порт API", Modifier.weight(1f))
+                }
+                if (portsClash && ports.all { it in 1..65535 }) {
+                    Text("Порты SSH, MRTT и API должны быть разными.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Установить в Docker")
+                        Text("Сервер работает в контейнере с сетью VPS, Docker ставится сам.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = form.docker, onCheckedChange = { form = form.copy(docker = it) }, enabled = !saving)
+                }
                 ServerField(form.adminPassword, { form = form.copy(adminPassword = it) }, "Пароль владельца", secret = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ServerField(form.dns1, { form = form.copy(dns1 = it) }, "DNS 1", Modifier.weight(1f))
@@ -113,7 +131,7 @@ internal fun ServerForm(serverId: String?, onSave: (String) -> Unit, onClose: ()
         confirmButton = {
             Button(enabled = valid && !saving, shape = CircleShape, modifier = Modifier.weight(1f).heightIn(min = 52.dp), onClick = {
                 saving = true
-                val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], manualPortsEnabled = ports[1] != 56000)
+                val updated = form.copy(name = form.name.trim(), dtlsPort = ports[1], manualPortsEnabled = ports[1] != 56000, apiPort = ports[2])
                 scope.launch {
                     try {
                         val id = if (serverId == null) store.addServer(updated).id else {
@@ -176,7 +194,7 @@ internal fun ServerInstallDialog(server: ManagedServer, uninstall: Boolean = fal
                             val script = app.assets.open("deploy.sh").use { it.readBytes() }
                             val sshPort = server.sshPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
                             ManagedServerSSH.connect(app, server).use { ssh ->
-                                ssh.runRoot("MRTT_DTLS_PORT=${server.dtlsPort} MRTT_SSH_PORT=$sshPort bash -s -- uninstall", script)
+                                ssh.runRoot("MRTT_DTLS_PORT=${server.dtlsPort} MRTT_ADMIN_PORT=${server.apiPort} MRTT_SSH_PORT=$sshPort bash -s -- uninstall", script)
                             }
                         }
                         outcome = DeployOutcome.Success
