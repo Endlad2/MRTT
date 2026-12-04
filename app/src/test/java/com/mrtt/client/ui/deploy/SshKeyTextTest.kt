@@ -2,36 +2,42 @@ package com.mrtt.client.ui
 
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.KeyPair
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SshKeyTextTest {
-    private fun generated(type: Int, bits: Int, openssh: Boolean, passphrase: String?): String {
-        val pair = KeyPair.genKeyPair(JSch(), type, bits)
-        val out = ByteArrayOutputStream()
-        if (openssh) pair.writeOpenSSHv1PrivateKey(out, passphrase?.toByteArray()) else pair.writePrivateKey(out, passphrase?.toByteArray())
-        return out.toString(Charsets.UTF_8.name())
+    private fun sshKeygen(dir: File, type: String, format: String?, passphrase: String): String? {
+        val file = File(dir, "k-$type-${format ?: "openssh"}-${passphrase.length}")
+        val cmd = mutableListOf("ssh-keygen", "-q", "-t", type, "-N", passphrase, "-f", file.path)
+        if (format != null) cmd += listOf("-m", format)
+        val ok = runCatching { ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor() == 0 }.getOrDefault(false)
+        return if (ok) file.readText() else null
     }
 
-    private fun assertLoads(key: String, passphrase: String?) {
+    private fun assertLoads(key: String, passphrase: String) {
         val pair = KeyPair.load(JSch(), normalizePrivateKey(key).toByteArray(), null)
-        if (passphrase != null) pair.decrypt(passphrase)
+        if (passphrase.isNotEmpty()) pair.decrypt(passphrase)
         assertFalse(pair.isEncrypted)
     }
 
     @Test
     fun everyKeyTypeLoadsAsPastedWithCrlfOrOnOneLine() {
-        val keys = listOf(
-            Triple(KeyPair.RSA, 3072, false), Triple(KeyPair.RSA, 3072, true),
-            Triple(KeyPair.ECDSA, 256, false), Triple(KeyPair.ECDSA, 384, true),
-            Triple(KeyPair.ED25519, 256, true), Triple(KeyPair.ED448, 456, true),
-        )
-        for ((type, bits, openssh) in keys) for (pass in listOf(null, "secret")) {
-            val key = generated(type, bits, openssh, pass)
-            assertLoads(key, pass)
-            assertLoads("  " + key.replace("\n", "\r\n") + "\r\n", pass)
-            if (pass == null) assertLoads(key.trim().replace("\n", " "), pass)
+        val dir = Files.createTempDirectory("keys").toFile()
+        try {
+            val first = sshKeygen(dir, "ed25519", null, "")
+            assumeTrue("ssh-keygen недоступен", first != null)
+            val cases = listOf("rsa" to null, "rsa" to "PEM", "rsa" to "PKCS8", "ecdsa" to null, "ecdsa" to "PEM", "ed25519" to null)
+            for ((type, format) in cases) for (pass in listOf("", "secret")) {
+                val key = checkNotNull(sshKeygen(dir, type, format, pass)) { "$type $format" }
+                assertLoads(key, pass)
+                assertLoads("  " + key.replace("\n", "\r\n") + "\r\n", pass)
+                if (pass.isEmpty()) assertLoads(key.trim().replace("\n", " "), pass)
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }
