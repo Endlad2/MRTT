@@ -443,7 +443,8 @@ private fun ServerListScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { serversStore.migrateLegacyServerIfNeeded() }
-    val servers by serversStore.servers.collectAsStateWithLifecycle(initialValue = emptyList())
+    val loadedServers by serversStore.servers.collectAsStateWithLifecycle<List<ManagedServer>?>(null)
+    val servers = loadedServers.orEmpty()
 
     var multiSelectMode by rememberSaveable { mutableStateOf(false) }
     var selectedForDeploy by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
@@ -494,7 +495,7 @@ private fun ServerListScreen(
                 }
             }
 
-            if (servers.isEmpty()) {
+            if (loadedServers != null && servers.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     AppSectionCard(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

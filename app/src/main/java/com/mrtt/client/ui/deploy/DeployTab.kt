@@ -367,7 +367,7 @@ private fun createSSHSession(context: Context, host: String, user: String, port:
     try {
         val jsch = JSch().apply { hostKeyRepository = com.mrtt.client.DeployHostKeys(context) }
         if (auth.usesKey) {
-            val keyBytes = auth.privateKey.toByteArray(Charsets.UTF_8)
+            val keyBytes = normalizePrivateKey(auth.privateKey).toByteArray(Charsets.UTF_8)
             val passphraseBytes = auth.keyPassphrase.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
             jsch.addIdentity("deploy-key", keyBytes, null, passphraseBytes)
         }
@@ -384,6 +384,8 @@ private fun createSSHSession(context: Context, host: String, user: String, port:
                 "PreferredAuthentications",
                 if (auth.usesKey) "publickey" else "password,keyboard-interactive,publickey"
             )
+            // Старые серверы принимают RSA-ключ только с подписью ssh-rsa.
+            put("PubkeyAcceptedAlgorithms", JSch.getConfig("PubkeyAcceptedAlgorithms") + ",ssh-rsa")
         })
         session.connect(20000)
         TunnelManager.addDeployLog("SSH подключено")

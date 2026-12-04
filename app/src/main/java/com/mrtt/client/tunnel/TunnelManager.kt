@@ -1126,7 +1126,7 @@ object TunnelManager {
                         lineTrim.contains("[DTLS] Рукопожатие") -> {
                             updateLog("dtls_start", "[DTLS] Рукопожатие (Handshake)...", 1, false)
                         }
-                        lineTrim.contains("DTLS ОК") -> {
+                        lineTrim.contains("DTLS ОК") || lineTrim.contains("[DTLS] Соединение установлено") -> {
                             updateLog("dtls_ok", "[DTLS] Соединение установлено ✓", 1, false)
                             advanceConnectionPipeline(ConnectionStep.DTLS, ConnectionStep.WORKERS)
                         }
@@ -2015,7 +2015,8 @@ object TunnelManager {
 
     private fun pipelineTimeoutFor(step: ConnectionStep): Long = when (step) {
         ConnectionStep.VK -> PIPELINE_VK_STEP_TIMEOUT_MS
-        ConnectionStep.RAW -> PIPELINE_RAW_STEP_TIMEOUT_MS
+        // Ядро само ждёт рукопожатие до 20 с и потом пишет понятную причину.
+        ConnectionStep.RAW, ConnectionStep.DTLS -> PIPELINE_RAW_STEP_TIMEOUT_MS
         else -> PIPELINE_STEP_TIMEOUT_MS
     }
 

@@ -216,14 +216,14 @@ internal class TurnBindings(context: Context) {
     }
 
     /**
-     * Первый импорт ссылки с MDTT: сервис по умолчанию из ссылки и серверная привязка.
-     * Уже настроенную привязку не трогает: выбор пользователя главнее.
+     * Сервис по умолчанию из ссылки применяется при импорте и когда сервер его сменил.
+     * Первый импорт ссылки с MDTT ещё включает серверную привязку; уже настроенную не трогает.
      */
     suspend fun adoptServerAccess(profileId: String) {
         val profile = profiles.getProfileOnce(profileId) ?: return
         val access = runCatching { JSONObject(profile.serverAccess) }.getOrNull() ?: return
+        access.optString("prov").takeIf { it == "vk" || it == "max" }?.let { settings.adoptServerProvider(profileId, it) }
         if (access.optString("dk").isBlank() || profiles.encryptedBinding(profileId) != null) return
-        access.optString("prov").takeIf { it == "vk" || it == "max" }?.let { settings.saveTransportProvider(profileId, it) }
         val options = derivedOptions(profileId, profile.peer) ?: return
         profiles.updateBinding(profileId, secrets.encrypt(options.copy(serverSelected = true).encode()))
     }

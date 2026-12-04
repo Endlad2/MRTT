@@ -361,18 +361,18 @@ class SettingsStore(context: Context) {
     val serverRawPort: Flow<Int> = dataStore.data.map { it[SERVER_RAW_PORT] ?: 56003 }
     /**
      * Транспорт до TURN-relay VK. Пока пользователь не выбрал явно — берётся из
-     * старой настройки TURN_TCP_ENABLED (по умолчанию TCP).
+     * старой настройки TURN_TCP_ENABLED (по умолчанию UDP).
      */
     val turnTransport: Flow<String> = dataStore.data.map { prefs ->
         prefs[TURN_TRANSPORT]?.let { normalizeTurnTransport(it) }
-            ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP
+            ?: if (prefs[TURN_TCP_ENABLED] ?: false) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP
     }
 
     internal data class TransportScreenState(
         val profileId: String = "",
         val endpoint: String = "",
         val srtp: String = "auto",
-        val turn: String = TURN_TRANSPORT_TCP,
+        val turn: String = TURN_TRANSPORT_UDP,
         val workers: Int = 9,
         val vkWorkers: Int? = null,
         val maxWorkers: Int? = null,
@@ -388,6 +388,19 @@ class SettingsStore(context: Context) {
     internal suspend fun saveTransportProvider(profileId: String, provider: String) {
         require(provider == "vk" || provider == "max")
         dataStore.edit { it[transportProviderKey(profileId)] = provider }
+    }
+
+    private fun serverProviderKey(profileId: String) = stringPreferencesKey("server_provider_$profileId")
+
+    /** Выбор сервера перекрывает ручной, только когда сам сервер его сменил. */
+    internal suspend fun adoptServerProvider(profileId: String, provider: String) {
+        require(provider == "vk" || provider == "max")
+        dataStore.edit {
+            if (it[serverProviderKey(profileId)] != provider) {
+                it[serverProviderKey(profileId)] = provider
+                it[transportProviderKey(profileId)] = provider
+            }
+        }
     }
 
     private fun readSrtpMode(prefs: androidx.datastore.preferences.core.Preferences): String = when (prefs[SRTP_MODE]) {
@@ -415,7 +428,7 @@ class SettingsStore(context: Context) {
         val profileId = prefs[CURRENT_PROFILE_ID].orEmpty()
         TransportScreenState(profileId, endpoint, readSrtpMode(prefs),
             prefs[TURN_TRANSPORT]?.let(::normalizeTurnTransport)
-                ?: if (prefs[TURN_TCP_ENABLED] ?: true) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP,
+                ?: if (prefs[TURN_TCP_ENABLED] ?: false) TURN_TRANSPORT_TCP else TURN_TRANSPORT_UDP,
             prefs[WORKERS_PER_HASH] ?: 9, prefs[transportWorkersKey(profileId, "vk")],
             prefs[transportWorkersKey(profileId, "max")], prefs[transportProviderKey(profileId)])
     }

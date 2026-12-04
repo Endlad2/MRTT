@@ -52,7 +52,8 @@ internal fun ConnectionHome(
     val context = LocalContext.current
     val peer by settingsStore.peer.collectAsStateWithLifecycle(initialValue = null)
     val profileName by settingsStore.currentProfileName.collectAsStateWithLifecycle(initialValue = "")
-    val profileId by settingsStore.currentProfileId.collectAsStateWithLifecycle(initialValue = "")
+    val loadedProfileId by settingsStore.currentProfileId.collectAsStateWithLifecycle<String?>(initialValue = null)
+    val profileId = loadedProfileId.orEmpty()
     val running by TunnelManager.running.collectAsStateWithLifecycle()
     val starting by TunnelManager.isConnecting.collectAsStateWithLifecycle()
     val reconnecting by TunnelManager.isReconnecting.collectAsStateWithLifecycle()
@@ -109,9 +110,9 @@ internal fun ConnectionHome(
         Surface(onClick = openProfiles, modifier = Modifier.fillMaxWidth().mrttGlass(profileShape),
             shape = profileShape, color = Color.Transparent, contentColor = colors.onSurface) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text(if (chosen) profileName else "Профиль не выбран", style = MaterialTheme.typography.titleMedium,
+                Text(if (chosen) profileName else if (loadedProfileId == null) "" else "Профиль не выбран", style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (chosen) peer.orEmpty() else "Нажмите, чтобы выбрать", style = MaterialTheme.typography.bodyMedium,
+                Text(if (chosen) peer.orEmpty() else if (loadedProfileId == null) "" else "Нажмите, чтобы выбрать", style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
