@@ -85,7 +85,7 @@ internal suspend fun addExit(context: Context, entry: ManagedServer, target: Man
     require(!host.equals(PeerAddress.host(entry.ip), ignoreCase = true)) { "Выход должен быть на другом VPS" }
     val id = UUID.randomUUID().toString().replace("-", "").take(8)
     AdminApiClient.configureServer(target.ip, target.adminCertPin)
-    val access = AdminApiClient.createPassword(target.ip, 56002, target.adminApiToken, "", 365, 1,
+    val access = AdminApiClient.createPassword(target.ip, target.apiPort, target.adminApiToken, "", 365, 1,
         "Выход для ${entry.name.ifBlank { entry.ip }}")
     val password = (access as? AdminApiClient.Result.Success)?.value?.password
         ?: error("Не удалось создать доступ на выходном VPS")
@@ -116,7 +116,7 @@ internal suspend fun addExit(context: Context, entry: ManagedServer, target: Man
             }
         }
     } catch (e: Exception) {
-        withContext(NonCancellable) { AdminApiClient.deletePassword(target.ip, 56002, target.adminApiToken, password) }
+        withContext(NonCancellable) { AdminApiClient.deletePassword(target.ip, target.apiPort, target.adminApiToken, password) }
         throw e
     }
 }

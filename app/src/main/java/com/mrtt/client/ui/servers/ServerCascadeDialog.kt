@@ -57,7 +57,8 @@ internal fun ServerCascadeDialog(entry: ManagedServer, servers: List<ManagedServ
                         require(!host.equals(PeerAddress.host(entry.ip), ignoreCase = true))
                         ManagedServerSSH.connect(context, target).use {
                             it.runRoot("systemctl is-active --quiet mrtt && ip link show mrttraw0 >/dev/null && " +
-                                "pid=\$(systemctl show -p MainPID --value mrtt) && " +
+                                // В Docker порт держит процесс контейнера mrtt-server, а не клиент docker из службы.
+                                "pid=\$(docker inspect -f '{{.State.Pid}}' mrtt-server 2>/dev/null || systemctl show -p MainPID --value mrtt) && " +
                                 "ss -H -lunp 'sport = :$port' | grep -Fq \"pid=\$pid,\" && " +
                                 "test ! -f /etc/systemd/system/mrtt-cascade.service")
                         }
@@ -77,7 +78,7 @@ internal fun ServerCascadeDialog(entry: ManagedServer, servers: List<ManagedServ
                             ssh.runRoot("umask 077; cat > '$stage/route'; chmod 700 '$stage/route'", route)
                             AdminApiClient.configureServer(target.ip, target.adminCertPin)
                             val name = "Каскад · ${entry.name.ifBlank { entry.ip }}"
-                            val access = AdminApiClient.createPassword(target.ip, 56002, target.adminApiToken, "", 365, 1, name)
+                            val access = AdminApiClient.createPassword(target.ip, target.apiPort, target.adminApiToken, "", 365, 1, name)
                             val password = (access as? AdminApiClient.Result.Success)?.value?.password
                                 ?: error("Не удалось создать доступ на выходном VPS")
                             val secret = password.toByteArray()
@@ -86,7 +87,7 @@ internal fun ServerCascadeDialog(entry: ManagedServer, servers: List<ManagedServ
                                 ssh.runRoot("umask 077; cat > '$stage/password'", secret)
                             } catch (e: Exception) {
                                 withContext(kotlinx.coroutines.NonCancellable) {
-                                    AdminApiClient.deletePassword(target.ip, 56002, target.adminApiToken, password)
+                                    AdminApiClient.deletePassword(target.ip, target.apiPort, target.adminApiToken, password)
                                 }
                                 throw e
                             } finally {

@@ -249,12 +249,13 @@ internal class TurnBindings(context: Context) {
         val address = if (':' in host) "[$host]" else host
         // Ссылка несёт отпечаток сертификата и DNS-туннель: в белых списках VPS напрямую недоступен.
         val access = runCatching { JSONObject(profile.serverAccess) }.getOrNull()
-        val pin = access?.optString("pin")?.takeIf { it.startsWith("sha256/") } ?: serverCertificatePin(host, BINDING_PORT)
+        val apiPort = access?.optInt("bp", BINDING_PORT)?.takeIf { it in 1..65535 } ?: BINDING_PORT
+        val pin = access?.optString("pin")?.takeIf { it.startsWith("sha256/") } ?: serverCertificatePin(host, apiPort)
         val dnsDomain = access?.optString("dns").orEmpty()
         val dnsKey = access?.optString("dk").orEmpty()
         val grants = listOf("vk", "max").map { provider ->
             TurnBindingConfig.parse(JSONObject().put("provider", provider).put("peer", peer)
-                .put("url", "https://$address:$BINDING_PORT/api/turn-binding").put("grant", bindingKey(provider, password))
+                .put("url", "https://$address:$apiPort/api/turn-binding").put("grant", bindingKey(provider, password))
                 .put("workers", if (provider == "max") PersonalMax.MAX_WORKERS else SettingsStore.VK_ACCOUNT_MAX_WORKERS).put("pin", pin)
                 .put("dns", dnsDomain).put("dk", dnsKey).toString())
         }

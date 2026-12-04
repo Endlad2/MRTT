@@ -74,7 +74,7 @@ done
 printf '%s\n' "$peer" > "$dir/peer"
 cat > "$dir/up" <<'HOOK'
 #!/bin/sh
-exec /etc/mrtt-cascade/route up mrttraw0 "$1" 56010 10560
+exec /etc/mrtt-cascade/route up mrttraw0 "$1" 56010 10560 "$2"
 HOOK
 chmod 0700 "$dir/up"
 cat > "$unit" <<UNIT

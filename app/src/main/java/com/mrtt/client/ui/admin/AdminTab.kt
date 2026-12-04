@@ -1,5 +1,6 @@
 package com.mrtt.client.ui
 
+import com.mrtt.client.BINDING_PORT
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -105,7 +106,7 @@ fun AccessListScreen(server: ManagedServer, servers: List<ManagedServer>, onBack
 
     val deployIp = server.ip
     val deployMainPassword = server.adminApiToken
-    val serverPort = 56002
+    val serverPort = server.apiPort
     val adminCertPin = server.adminCertPin
 
     AdminApiClient.configureServer(deployIp, adminCertPin)
@@ -959,6 +960,8 @@ internal fun accessProfileLink(entry: AdminApiClient.AdminPassword, host: String
 internal fun serverAccessJson(server: ManagedServer, provider: String? = null): String {
     if (server.adminCertPin.isBlank()) return ""
     val access = org.json.JSONObject().put("pin", server.adminCertPin)
+    // Порт API, если он не стандартный: по нему приложение получает TURN от сервера.
+    if (server.apiPort != BINDING_PORT) access.put("bp", server.apiPort)
     if (provider == "vk" || provider == "max") access.put("prov", provider)
     if (server.dnsDomain.isNotBlank() && server.dnsKey.isNotBlank()) access.put("dns", server.dnsDomain).put("dk", server.dnsKey)
     return access.toString()
