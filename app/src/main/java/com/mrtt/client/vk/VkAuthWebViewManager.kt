@@ -837,6 +837,7 @@ object VkAuthWebViewManager {
             "https://m.vk.ru",
             "https://login.vk.com",
             "https://oauth.vk.com",
+            "https://oauth.vk.ru",
             "https://id.vk.com",
             "https://id.vk.ru",
         )
@@ -881,8 +882,8 @@ object VkAuthWebViewManager {
     }
 
     fun oauthTokenStartUrl(): String {
-        val redirect = java.net.URLEncoder.encode("https://oauth.vk.com/blank.html", Charsets.UTF_8.name())
-        return "https://oauth.vk.com/authorize" +
+        val redirect = java.net.URLEncoder.encode("https://oauth.vk.ru/blank.html", Charsets.UTF_8.name())
+        return "https://oauth.vk.ru/authorize" +
             "?client_id=6287487" +
             "&display=mobile" +
             "&redirect_uri=$redirect" +
@@ -1005,6 +1006,9 @@ class VkAuthActivity : ComponentActivity() {
     private var joinHash = ""
     private var joinUrlIndex = 0
     private var awaitingLoginBeforeJoin = false
+    // VK ID answers «Unknown method passed» when sign-in starts in client 6287487's OAuth window:
+    // without a VK session the token screen signs in on m.vk.ru first and opens OAuth after that.
+    private var awaitingLoginBeforeToken = false
     private var join404Retries = 0
     private var loginFlowAttempt = 0
     private var loginRetryInProgress = false
@@ -1184,9 +1188,16 @@ class VkAuthActivity : ComponentActivity() {
         awaitingLoginBeforeJoin =
             screenMode == VkAuthScreenMode.JOIN_CALL && !VkAuthWebViewManager.hasVkSessionCookie()
 
+        awaitingLoginBeforeToken =
+            screenMode == VkAuthScreenMode.TOKEN && !VkAuthWebViewManager.hasVkSessionCookie()
+
         val startUrl = when (screenMode) {
             VkAuthScreenMode.LOGIN -> VkAuthWebViewManager.loginStartUrl(0)
-            VkAuthScreenMode.TOKEN -> VkAuthWebViewManager.oauthTokenStartUrl()
+            VkAuthScreenMode.TOKEN -> if (awaitingLoginBeforeToken) {
+                VkAuthWebViewManager.loginStartUrl(0)
+            } else {
+                VkAuthWebViewManager.oauthTokenStartUrl()
+            }
             VkAuthScreenMode.JOIN_CALL -> if (awaitingLoginBeforeJoin) {
                 VkAuthWebViewManager.loginStartUrl(0)
             } else {
@@ -1320,7 +1331,9 @@ class VkAuthActivity : ComponentActivity() {
                                             override fun onPageFinished(view: WebView?, url: String?) {
                                                 super.onPageFinished(view, url)
                                                 if (screenMode == VkAuthScreenMode.TOKEN) {
-                                                    checkTokenAndClose(url)
+                                                    if (awaitingLoginBeforeToken) checkLoginThenOpenToken(view, url)
+                                                    else checkTokenAndClose(url)
+                                                    injectLoginErrorWatcher(view)
                                                     return
                                                 }
                                                 if (screenMode == VkAuthScreenMode.JOIN_CALL) {
@@ -1440,8 +1453,11 @@ class VkAuthActivity : ComponentActivity() {
     private fun maybeRetryLogin(reason: String) {
         if (loginHandled || loginRetryInProgress) return
         if (loginErrorHandledForAttempt == loginFlowAttempt) return
-        val needsLogin = screenMode == VkAuthScreenMode.LOGIN || awaitingLoginBeforeJoin
+        val needsLogin = screenMode == VkAuthScreenMode.LOGIN || awaitingLoginBeforeJoin ||
+            screenMode == VkAuthScreenMode.TOKEN
         if (!needsLogin) return
+        // The OAuth window itself failed: sign in first, then ask for access again.
+        if (screenMode == VkAuthScreenMode.TOKEN) awaitingLoginBeforeToken = true
 
         loginErrorHandledForAttempt = loginFlowAttempt
 
@@ -1477,6 +1493,14 @@ class VkAuthActivity : ComponentActivity() {
             wv.loadUrl(nextUrl, VkAuthWebViewManager.authLoadHeaders())
         }
         loginRetryInProgress = false
+    }
+
+    private fun checkLoginThenOpenToken(view: WebView?, pageUrl: String?) {
+        if (!awaitingLoginBeforeToken || screenMode != VkAuthScreenMode.TOKEN) return
+        if (VkAuthWebViewManager.vkRemixSid().length < 8 || isOnVkLoginFlow(pageUrl)) return
+        awaitingLoginBeforeToken = false
+        VkAuthWebViewManager.logAuth("Вход VK OK, запрашиваем доступ", verbose = true)
+        view?.loadUrl(VkAuthWebViewManager.oauthTokenStartUrl(), VkAuthWebViewManager.authLoadHeaders())
     }
 
     private fun checkLoginThenOpenJoin(view: WebView?, pageUrl: String?) {
