@@ -133,13 +133,16 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o "dist/mrtt-server-linux-${GOARCH}" ./server
+          # The asset name is fixed by the panel's mirror, which serves any turn
+          # fork as <owner>/releases/download/<tag>/server-linux-<arch>: keeping
+          # the name means swgPanel installs MRTT with no new download code.
+          go build -trimpath -ldflags="-s -w" -o "dist/server-linux-${GOARCH}" ./server
 
       - name: Upload server artifact
         uses: actions/upload-artifact@v4
         with:
           name: mrtt-server-linux-${{ matrix.goarch }}
-          path: dist/mrtt-server-linux-${{ matrix.goarch }}
+          path: dist/server-linux-${{ matrix.goarch }}
           if-no-files-found: error
           retention-days: 14
 
@@ -216,7 +219,7 @@ jobs:
           fi
           gh release upload "$TAG" \
             dist/mrtt-client-* \
-            dist/mrtt-server-* \
+            dist/server-linux-* \
             dist/mdtt-client-* \
             dist/LATEST \
             dist/mrtt-android-multiabi.zip \
