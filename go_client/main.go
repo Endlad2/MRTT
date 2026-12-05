@@ -184,12 +184,12 @@ func main() {
 	dnsFallback := flag.String("dns-fallback", "", "DNS текущей сети (оператора/роутера) через запятую — запасной для -go-dns, основной для -go-dns operator")
 	obfsMode := flag.String("obfs", "audio", "режим обфускации (audio/video)")
 	checkHashes := flag.Bool("check-hashes", false, "проверить VK-хеши и выйти")
-	connMode := flag.String("mode", "rawtun", "режим клиента (только rawtun)")
+	connMode := flag.String("mode", "rawtun", "режим клиента: rawtun (TUN внутри процесса, Android/Linux) или packet (TUN у родительского приложения, обмен IP-пакетами по UDP)")
 	noDTLS := flag.Bool("notls", false, "прямой режим: RTP-obfs AEAD без DTLS поверх TURN (нужен сервер с -listen-direct)")
 	nativeSRTP := flag.String("native-srtp", "", "режим нового MRTT raw-IP: auto, dtls или wrap")
 	turnTCP := flag.Bool("turn-tcp", false, "то же, что -turn-transport tcp (оставлено для совместимости)")
 	turnTransport := flag.String("turn-transport", "", "транспорт до TURN-relay VK: udp или tcp (по умолчанию udp, или tcp при -turn-tcp)")
-	tunFdSock := flag.String("tun-fd-sock", "", "unix-сокет для получения TUN fd от Android (только -mode rawtun)")
+	tunFdSock := flag.String("tun-fd-sock", "", "unix-сокет для получения TUN fd от Android (только -mode rawtun; в -mode packet игнорируется)")
 	cascadeTun := flag.String("cascade-tun", "", "Linux: интерфейс прямого выхода через MRTT raw-IP")
 	cascadeHook := flag.String("cascade-hook", "", "Linux: исполняемый хук настройки маршрута после поднятия TUN")
 	cascadePasswordFile := flag.String("cascade-password-file", "", "Linux: файл пароля выделенного профиля выхода")
@@ -198,8 +198,14 @@ func main() {
 	diagPortsFlag := flag.String("diag-ports", "", "порты сервера для проверки: dtls=56000,direct=56002,raw=56003")
 	diagAuto := flag.Bool("diag-auto", true, "проверять соединение автоматически, если туннель не поднимается")
 	diagTrigger := flag.String("diag-trigger", "", "файл-триггер: появился — запустить проверку (для приложения)")
+	maxTurnFile := flag.String("max-turn-file", "", "файл max-turn.json с TURN личной сессии MAX (можно задать через MRTT_MAX_TURN_FILE)")
 
 	flag.Parse()
+	// LaLune runs the client under its own UID and stages max-turn.json itself,
+	// so the path may arrive through the environment instead of the flag.
+	maxTurnPath := resolveMaxTurnPath(*maxTurnFile)
+	setMaxTurnFilePath(maxTurnPath)
+	setVkCredsFilePath(*vkCredsFile)
 	if *cascadeTun != "" {
 		if err := runCascade(ctx, *cascadeTun, *cascadeHook, *peerAddr, *deviceID, *cascadePasswordFile, *obfsMode); err != nil {
 			log.Fatal(err)
@@ -218,12 +224,18 @@ func main() {
 		log.Fatal("[TURN] Серверная привязка несовместима с переопределением TURN или проверкой VK-хешей")
 	}
 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
-	if *nativeSRTP != "" && (activeConnMode != "rawtun" ||
+	if *nativeSRTP != "" && (activeConnMode != "rawtun" && activeConnMode != "packet" ||
 		(*nativeSRTP != "auto" && *nativeSRTP != "dtls" && *nativeSRTP != "wrap")) {
-		log.Fatal("-native-srtp требует -mode rawtun и значение auto, dtls или wrap")
+		log.Fatal("-native-srtp требует -mode rawtun/packet и значение auto, dtls или wrap")
 	}
-	if activeConnMode != "rawtun" && !*diagOnly && !*checkHashes {
-		log.Fatal("-mode: MRTT поддерживает только rawtun")
+	if activeConnMode != "rawtun" && activeConnMode != "packet" && !*diagOnly && !*checkHashes {
+		log.Fatal("-mode: MRTT поддерживает rawtun и packet")
+	}
+	if activeConnMode == "rawtun" && !rawTunInProcess() {
+		log.Fatal("-mode rawtun открывает TUN только на Android и Linux; на этой платформе используйте -mode packet (TUN принадлежит родительскому приложению)")
+	}
+	if activeConnMode == "packet" {
+		log.Printf("[КЛИЕНТ] Режим packet: TUN не открывается, IP-пакеты идут UDP-датаграммами на %s", *listen)
 	}
 	setupGlobalResolver(*goDNS, parseDNSFallback(*dnsFallback))
 	activeCaptchaMode := setCaptchaMode(*captchaMode)
@@ -288,10 +300,11 @@ func main() {
 
 	maxWorkers := 162
 	if *personalMAX {
-		if binding != nil || len(hashes) != 1 || hashes[0] != "personal-max" || *vkCredsFile == "" {
+		if binding != nil || len(hashes) != 1 || hashes[0] != "personal-max" ||
+			(strings.TrimSpace(*vkCredsFile) == "" && maxTurnPath == "") {
 			log.Fatal("MAX требует TURN от локальной авторизованной сессии")
 		}
-		if _, _, _, ok := getInjectedTurnCreds(hashes[0]); !ok {
+		if !ensureInjectedCreds(hashes[0]) {
 			log.Fatal("MAX TURN credentials missing")
 		}
 	}
@@ -315,7 +328,7 @@ func main() {
 		WrapKey:    wrapKey,
 		ObfsMode:   normalizeObfsMode(*obfsMode),
 		NoDTLS:     *noDTLS,
-		RawMode:    activeConnMode == "rawtun",
+		RawMode:    activeConnMode == "rawtun" || activeConnMode == "packet",
 		NativeSRTP: *nativeSRTP,
 		Transport:  activeTurnTransport,
 	}
@@ -463,22 +476,25 @@ func main() {
 				return
 			}
 
-			if strings.HasPrefix(rawConf, "RAWCONF:") {
-				parts := strings.Split(strings.TrimPrefix(rawConf, "RAWCONF:"), "|")
-				if len(parts) != 3 && len(parts) != 4 {
-					log.Printf("[RAW] Некорректный RAWCONF: %q", rawConf)
-					return
-				}
-				ip, dnsCSV, mtuStr := parts[0], parts[1], parts[2]
+			if conf, ok := parseRawConf(rawConf); ok {
+				ip, dnsCSV, mtuStr := conf.IP, conf.DNSCSV, conf.MTU
 				fmt.Println()
 				fmt.Println("╔══════════════ RAW Конфиг ══════════════╗")
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("IP = %s", ip))
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("DNS = %s", dnsCSV))
 				fmt.Printf("║ %-40s ║\n", fmt.Sprintf("MTU = %s", mtuStr))
-				if len(parts) == 4 {
-					fmt.Printf("║ ROUTING = %s ║\n", parts[3])
+				if conf.Routing != "" {
+					fmt.Printf("║ ROUTING = %s ║\n", conf.Routing)
 				}
 				fmt.Println("╚══════════════════════════════════════╝")
+
+				if activeConnMode == "packet" {
+					// Одна машиночитаемая строка для родительского приложения:
+					// IP/DNS/MTU ему нужны, чтобы поднять TUN на своей стороне.
+					fmt.Println(formatRawConfLine(ip, dnsCSV, mtuStr))
+					log.Printf("[RAW] Packet mode: конфиг отдан родительскому приложению (ip=%s mtu=%s), TUN не открываем", ip, mtuStr)
+					return
+				}
 
 				if *tunFdSock == "" {
 					log.Println("[RAW] Ошибка: -tun-fd-sock не указан")

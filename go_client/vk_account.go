@@ -197,6 +197,14 @@ func requestAccountTurnCreds(ctx context.Context, link string, streamID int) (st
 	if u, p, urls, ok := getInjectedTurnCreds(link); ok {
 		return u, p, urls, nil
 	}
+	// Файлы, которые пишет родительское приложение (max-turn.json и
+	// vk-creds-file), перечитываются здесь: так приложение обновляет креды,
+	// просто перезаписывая файл, без stdin-моста.
+	if refreshInjectedCredsFromFiles(link) {
+		if u, p, urls, ok := getInjectedTurnCreds(link); ok {
+			return u, p, urls, nil
+		}
+	}
 
 	drainTurnCredsResult()
 	fmt.Printf("VK_AUTH_REQUIRED|%s\n", link)
@@ -232,5 +240,7 @@ func fetchAccountVkCreds(ctx context.Context, link string, streamID int) (string
 		log.Printf("[STREAM %d] [VK Auth] Using injected account creds (urls=%d)", streamID, len(urls))
 		return u, p, urls, nil
 	}
+	// requestAccountTurnCreds re-reads the parent's credential files before
+	// falling back to VK_AUTH_REQUIRED.
 	return requestAccountTurnCreds(ctx, link, streamID)
 }

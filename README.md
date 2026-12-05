@@ -26,6 +26,54 @@ Android-клиент и сервер для туннеля через звонк
 
 **Профили и подписки.** Ссылки `mrtt://` и подписки `mrttsub://`, группы профилей, исключения для приложений и сайтов.
 
+## Desktop / packet mode
+
+`go_client` собирается и работает не только на Android: есть сборки под Linux
+(amd64/arm64), Windows (amd64) и macOS (amd64/arm64). TUN на десктопе открывает
+не клиент, а родительское приложение — например LaLune, — поэтому используется
+режим `-mode packet`.
+
+```sh
+./mrtt-client-linux-amd64 -mode packet -listen 127.0.0.1:9000 \
+  -peer <server>:56003 -password <пароль> -vk <хеш> [другие флаги]
+```
+
+**UDP-эндпоинт пакетов.** Клиент слушает адрес из `-listen` (по умолчанию
+`127.0.0.1:9000`) и обменивается с приложением сырыми IPv4/IPv6-пакетами: одна
+датаграмма — ровно один IP-пакет, в обе стороны. TUN внутри процесса не
+открывается, `-tun-fd-sock` в этом режиме игнорируется.
+
+**Строка конфигурации.** Сервер по-прежнему назначает адрес клиенту, поэтому
+клиент запрашивает raw-конфиг так же, как `rawtun`. Когда приходит `RAWCONF`,
+кроме обычного баннера в stdout печатается одна машиночитаемая строка:
+
+```
+MRTT_RAWCONF|<ip>|<dns-csv>|<mtu>
+```
+
+Например `MRTT_RAWCONF|10.8.0.2|1.1.1.1,8.8.8.8|1400`. По ней приложение
+настраивает свой TUN (адрес, DNS, MTU) и после этого шлёт пакеты на UDP-эндпоинт.
+Ждать TUN fd и указывать `-tun-fd-sock` не нужно.
+
+**Учётные данные.** Приложение может обновлять TURN-креды, просто перезаписывая
+файл: `-max-turn-file <путь>` (или переменная окружения `MRTT_MAX_TURN_FILE`)
+для личной сессии MAX (`-personal-max`) и `-vk-creds-file <путь>` для аккаунта
+VK. Клиент перечитывает их, когда креды в памяти отсутствуют или истекли, и
+только потом печатает `VK_AUTH_REQUIRED`.
+
+**Совместимость.** `-mode rawtun` (TUN внутри процесса) остаётся режимом по
+умолчанию и работает только на Android и Linux; на Windows и macOS клиент
+завершается с подсказкой использовать `-mode packet`. Управление через stdin
+(`PAUSE`, `RESUME`, `STOP`) и обмен `VK_AUTH_REQUIRED`/`TURN_CREDS` в packet
+mode работают так же, как в rawtun.
+
+**Сборка.** Десктопные бинарники собирает workflow `.github/workflows/release.yml`
+(`mrtt-client-<goos>-<goarch>` и `mdtt-client-<goos>-<goarch>`). Для Android
+есть `scripts/build-android.sh <triple>` (один ABI, `libmrtt.so`) и
+`scripts/package-android.sh` (`dist/mrtt-android-multiabi.zip` с
+`jniLibs/<abi>/libmrtt.so` и `libmdtt.so` для `arm64-v8a`, `armeabi-v7a`,
+`x86_64` плюс файл `LATEST` с текущим git-коммитом).
+
 ## Лицензия
 
 [GNU GPL v3](LICENSE). Файлы с отдельными лицензионными заголовками сохраняют свои лицензии. Шрифт Geologica распространяется по [SIL Open Font License 1.1](app/src/main/assets/licenses/Geologica-OFL.txt).

@@ -1,0 +1,181 @@
+name: Release
+
+# Builds the Go client for every desktop platform and the Android multi-ABI
+# package. On a v* tag everything is attached to the GitHub Release.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            mdtt/go.sum
+
+      - name: Test server
+        run: go test ./server
+
+      - name: Test client
+        working-directory: go_client
+        run: go test ./...
+
+  desktop:
+    name: Client (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, ext: '' }
+          - { goos: linux, goarch: arm64, ext: '' }
+          - { goos: windows, goarch: amd64, ext: '.exe' }
+          - { goos: darwin, goarch: amd64, ext: '' }
+          - { goos: darwin, goarch: arm64, ext: '' }
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            mdtt/go.sum
+
+      # -mode packet is the desktop entry point: the parent application owns the
+      # TUN and exchanges IP packets with the client over UDP.
+      - name: Build MRTT client
+        working-directory: go_client
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../dist
+          go build -trimpath -ldflags="-s -w -checklinkname=0" \
+            -o "../dist/mrtt-client-${GOOS}-${GOARCH}${{ matrix.ext }}" .
+
+      # MDTT is the DNS tunnel used for server-bound TURN credentials; the
+      # parent app ships it next to the client (MRTT_DNS_TUNNEL_BIN).
+      - name: Build MDTT client
+        working-directory: mdtt
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../dist
+          go build -trimpath -ldflags="-s -w" \
+            -o "../dist/mdtt-client-${GOOS}-${GOARCH}${{ matrix.ext }}" ./cmd/client
+
+      - name: Write LATEST
+        run: |
+          mkdir -p dist
+          git rev-parse HEAD > dist/LATEST
+          ls -l dist
+
+      - name: Upload client artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mrtt-client-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android multi-ABI package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            go_client/go.sum
+            mdtt/go.sum
+
+      - name: Install Android SDK packages
+        shell: bash
+        # SDK уже стоит на раннере ubuntu-24.04 ($ANDROID_HOME); сторонний
+        # android-actions/setup-android@v3 падал после перевода actions на
+        # Node 24 — ставим нужные пакеты штатным sdkmanager.
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Package Android multi-ABI libraries
+        run: scripts/package-android.sh
+
+      - name: Upload Android package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mrtt-android-multiabi
+          path: dist/mrtt-android-multiabi.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, desktop, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List release files
+        run: ls -lR dist
+
+      - name: Create or update the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG"
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            dist/mrtt-client-* \
+            dist/mdtt-client-* \
+            dist/LATEST \
+            dist/mrtt-android-multiabi.zip \
+            --clobber

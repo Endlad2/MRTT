@@ -7,13 +7,15 @@ import (
 )
 
 // listenUDP binds a UDP socket with SO_REUSEADDR so a quick restart can reclaim
-// 127.0.0.1:port after the previous client process exits.
+// 127.0.0.1:port after the previous client process exits. The socket option
+// itself is platform-specific — see setReuseAddr in listen_unix.go and
+// listen_windows.go.
 func listenUDP(addr string) (net.PacketConn, error) {
 	lc := net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
 			var setErr error
 			if err := c.Control(func(fd uintptr) {
-				setErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+				setErr = setReuseAddr(fd)
 			}); err != nil {
 				return err
 			}
