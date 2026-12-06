@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -151,5 +152,13 @@ func dialTURNConn(ctx context.Context, t turnTarget) (net.PacketConn, io.Closer,
 	}
 	_ = c.SetReadBuffer(socketBufSize)
 	_ = c.SetWriteBuffer(socketBufSize)
+	// Каждый пакет туннеля уходит одной датаграммой с накладными RTP+AEAD.
+	// На канале уже 1500 ядро по PMTU отбивало их с EMSGSIZE («write:
+	// message too long»), и Writer умирал — туннель поднят, интернета нет.
+	// Разрешаем фрагментацию: на широком канале она не нужна и ничего не
+	// стоит, на узком — единственное, что вообще даёт трафик.
+	if err := allowFragmentation(c); err != nil {
+		log.Printf("[TURN] не удалось разрешить фрагментацию: %v", err)
+	}
 	return &connectedUDPConn{c}, c, nil
 }
