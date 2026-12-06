@@ -259,3 +259,48 @@ func boolText(v bool) string {
 	}
 	return "false"
 }
+
+// The Android bridge writes max-turn.json tens of seconds after the client
+// starts, so the client has to wait for it instead of dying on a fresh start.
+func TestAwaitInjectedCredsPicksUpAFileWrittenLater(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "max-turn.json")
+	t.Setenv("MRTT_MAX_TURN_FILE", path)
+	setMaxTurnFilePath(path)
+	t.Cleanup(func() { setMaxTurnFilePath("") })
+
+	now := time.Now()
+	body := `{"ok":true,"group_id":"-123","conversation_id":"c1",` +
+		`"username":"u1","password":"p1","urls":["turn:1.2.3.4:3478"],"stun":[],` +
+		`"expires_at":` + strconv.FormatInt(now.Unix()+600, 10) + `}`
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		_ = os.WriteFile(path, []byte(body), 0o600)
+	}()
+
+	if !awaitInjectedCreds(personalMaxLink, 10*time.Second) {
+		t.Fatal("awaitInjectedCreds gave up while the file was on its way")
+	}
+}
+
+func TestAwaitInjectedCredsGivesUpWithAReason(t *testing.T) {
+	// The previous test injected credentials into the in-memory store, and
+	// ensureInjectedCreds rightly prefers those over any file.
+	injectedCredsMu.Lock()
+	injectedCredsByLink = make(map[string]injectedTurnCreds)
+	injectedCredsMu.Unlock()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "absent.json")
+	t.Setenv("MRTT_MAX_TURN_FILE", path)
+	setMaxTurnFilePath(path)
+	t.Cleanup(func() { setMaxTurnFilePath("") })
+
+	started := time.Now()
+	if awaitInjectedCreds(personalMaxLink, 300*time.Millisecond) {
+		t.Fatal("awaitInjectedCreds accepted a file that does not exist")
+	}
+	if elapsed := time.Since(started); elapsed < 300*time.Millisecond {
+		t.Fatalf("gave up after %s, expected to use the whole timeout", elapsed)
+	}
+}

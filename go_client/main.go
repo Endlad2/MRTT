@@ -298,13 +298,28 @@ func main() {
 		log.Fatalf("[КЛИЕНТ] WRAP key derive: %v", err)
 	}
 
+	// Сколько ждать TURN от родительского приложения (см. awaitInjectedCreds).
+	// Веб-вход в MAX с открытием звонка укладывается в это с запасом; переменная
+	// окружения нужна тестам и медленным устройствам.
+	maxTurnWait := 90 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("MRTT_MAX_TURN_WAIT")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+			maxTurnWait = parsed
+		}
+	}
+
 	maxWorkers := 162
 	if *personalMAX {
 		if binding != nil || len(hashes) != 1 || hashes[0] != "personal-max" ||
 			(strings.TrimSpace(*vkCredsFile) == "" && maxTurnPath == "") {
 			log.Fatal("MAX требует TURN от локальной авторизованной сессии")
 		}
-		if !ensureInjectedCreds(hashes[0]) {
+		// MAX отдаёт TURN не сразу: на Android его добывает скрытый WebView
+		// (вход, звонок, ICE), на десктопе — помощник в браузере. Раньше здесь
+		// был мгновенный Fatal, и первый запуск после привязки падал всегда:
+		// файла ещё нет, а ждать никто не собирался. Ждём появления файла,
+		// сохраняя мгновенный выход, если TURN уже в памяти.
+		if !awaitInjectedCreds(hashes[0], maxTurnWait) {
 			log.Fatal("MAX TURN credentials missing")
 		}
 	}

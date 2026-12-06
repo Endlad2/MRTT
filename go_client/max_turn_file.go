@@ -188,3 +188,38 @@ func ensureInjectedCreds(link string) bool {
 	}
 	return refreshInjectedCredsFromFiles(link)
 }
+
+// awaitInjectedCreds waits for the parent app to produce the MAX credentials.
+//
+// The credentials do not exist when the client starts: on Android a hidden
+// WebView has to load web.max.ru, authenticate, open a call and read the ICE
+// servers, which takes tens of seconds; on the desktop the helper does the
+// same in a browser. Failing instantly ("MAX TURN credentials missing") meant
+// the tunnel never came up on a fresh start — the one case personal MAX exists
+// for. Polling here instead lets the client come up as soon as the file
+// appears, and gives a clear reason if it never does.
+func awaitInjectedCreds(link string, timeout time.Duration) bool {
+	if ensureInjectedCreds(link) {
+		return true
+	}
+	path := getMaxTurnFilePath()
+	if path == "" {
+		log.Printf("[MAX] путь к max-turn.json не задан — ждать нечего")
+		return false
+	}
+	deadline := time.Now().Add(timeout)
+	waiting := false
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			if ensureInjectedCreds(link) {
+				return true
+			}
+		} else if !waiting {
+			waiting = true
+			log.Printf("[MAX] жду TURN от приложения в %s (до %s)", path, timeout)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	log.Printf("[MAX] TURN так и не появился в %s за %s", path, timeout)
+	return false
+}
